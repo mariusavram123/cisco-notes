@@ -2445,3 +2445,345 @@ IPv4 Sessions
 NeighAddr                              LD/RD         RH/RS     State     Int
 10.1.2.2                             4097/4097       Up        Up        Gi1
 ```
+
+#### EIGRP Fast Reroute
+
+- When there is a feasible successor route for a path in the routing table, and the primary (successor route) goes down, in that moment the feasible successor route (that only lives in the topology table, and not in the RIB or CEF tables) needs to be recalculated before starting to forward traffic
+
+- To prevent this, the Fast Reroute mechanism precalculates the feasible succcessor path, and populates the CEF table with the needed information in order to not recalculate the successor route when a failure occurs
+
+- In our topology, R1 has successor on R2 for the route to 10.24.35.0/24 route, and R3 is the feasible successor
+
+- R2 and R3 e0/2 interfaces are shut down. The network 10.24.35.0/24 is only enabled on R4 and R5
+
+![eigrp-fast-reroute-topology](./eigrp-fast-reroute-topology.png)
+
+- We modified the bandwidth on R5's e0/2 interface to manipulate the path so that R3 is the feasible successor for that route
+
+- Before setting the bandwidth
+
+```
+R1#show ip route 10.24.35.0 255.255.255.0
+Routing entry for 10.24.35.0/24
+  Known via "eigrp 65001", distance 170, metric 332800, precedence routine (0), type external
+  Redistributing via eigrp 65001
+  Last update from 10.1.3.3 on Ethernet0/1, 00:00:06 ago
+  Routing Descriptor Blocks:
+    10.1.3.3, from 10.1.3.3, 00:00:06 ago, via Ethernet0/1
+      Route metric is 332800, traffic share count is 1
+      Total delay is 3000 microseconds, minimum bandwidth is 10000 Kbit
+      Reliability 255/255, minimum MTU 1500 bytes
+      Loading 1/255, Hops 2
+  * 10.1.2.2, from 10.1.2.2, 00:00:06 ago, via Ethernet0/0
+      Route metric is 332800, traffic share count is 1
+      Total delay is 3000 microseconds, minimum bandwidth is 10000 Kbit
+      Reliability 255/255, minimum MTU 1500 bytes
+      Loading 1/255, Hops 2
+
+R1#show ip cef 10.24.35.0/24
+10.24.35.0/24
+  nexthop 10.1.2.2 Ethernet0/0
+  nexthop 10.1.3.3 Ethernet0/1
+```
+
+- Setting the bandwidth
+
+```
+R5(config-if)#do sh run int e0/2
+Building configuration...
+
+Current configuration : 82 bytes
+!
+interface Ethernet0/2
+ bandwidth 9950
+ ip address 10.24.35.5 255.255.255.0
+end
+
+```
+
+- R1:
+
+```
+R1#show ip route 10.24.35.0 255.255.255.0
+Routing entry for 10.24.35.0/24
+  Known via "eigrp 65001", distance 170, metric 332800, precedence routine (0), type external
+  Redistributing via eigrp 65001
+  Last update from 10.1.2.2 on Ethernet0/0, 00:45:14 ago
+  Routing Descriptor Blocks:
+  * 10.1.2.2, from 10.1.2.2, 00:45:14 ago, via Ethernet0/0
+      Route metric is 332800, traffic share count is 1
+      Total delay is 3000 microseconds, minimum bandwidth is 10000 Kbit
+      Reliability 255/255, minimum MTU 1500 bytes
+      Loading 1/255, Hops 2
+
+R1#show ip cef 10.24.35.0/24             
+10.24.35.0/24
+  nexthop 10.1.2.2 Ethernet0/0
+
+R1#show ip eigrp topology              
+EIGRP-IPv4 Topology Table for AS(65001)/ID(1.1.1.1)
+Codes: P - Passive, A - Active, U - Update, Q - Query, R - Reply,
+       r - reply Status, s - sia Status 
+
+(...)
+P 10.24.35.0/24, 1 successors, FD is 332800
+        via 10.1.2.2 (332800/307200), Ethernet0/0, serno 74
+        via 10.1.3.3 (334080/308480), Ethernet0/1
+(...)
+```
+
+- EIGRP fast reroute is available in named mode eigrp, in topology base configuration mode
+
+```
+conf t
+ router eigrp EIGRP-FRR
+  address-family ipv4 unicast autonomous-system 65001
+   topology base
+    fast-reroute ?
+     load-sharing  Distributes repair paths equally among links and prefixes
+     per-prefix    Enable Fast-Reroute Per-Prefix
+     tie-break     Set repair path preference
+```
+
+- By default, if EIGRP has equal-cost backup paths (multiple feasible successor routes), also named LFAs (loop free alternatives) EIGRP will load-balance across them. This may create some undesired behaviour in some scenarios
+
+- To disable it:
+
+```
+conf t
+ router eigrp EIGRP-FRR
+  address-family ipv4 autonomous-system 65001
+   topology base
+    fast-reroute load-sharing disable
+```
+
+- The `tie-breaker` is basically the criteria to set the fast reroute function on (how to eliminate LFAs and based on which criteria)
+
+```
+R1(config-router-af-topology)#fast-reroute tie-break ?
+  interface-disjoint         Prefer Interface disjoint repair path
+  linecard-disjoint          Prefer line card disjoint repair path
+  lowest-backup-path-metric  Prefer repair path with lowest total metric
+  srlg-disjoint              Prefer SRLG disjoint repair path
+
+```
+
+- The tie breakers can be:
+
+    - Interface disjoint - this eliminates LFAs that share the same outgoing interface
+
+    - Linecard disjoint - this eliminates LFAs that share the same linecard
+
+    - Lowest repair path metric - this eliminates high metric LFAs
+
+    - SRLG-disjoint - (Shared Risk Link Group) - with this you can have your interfaces in a grouping - and this will not use the interfaces that are in the same group for the same LFA, for the same prefixes
+
+- The default priorities for these tie breakers are:
+
+```
+R1#sh run all | s router eigrp
+router eigrp EIGRP-FRR
+ no shutdown
+ !
+ address-family ipv4 unicast autonomous-system 65001
+  !
+(...)
+  topology base
+(...)
+   !
+   topo-interface default
+   no redistribute maximum-prefix
+   fast-reroute tie-break linecard-disjoint 40
+   fast-reroute tie-break lowest-backup-path-metric 30
+   fast-reroute tie-break interface-disjoint 20
+   fast-reroute tie-break srlg-disjoint 10
+   fast-reroute load-sharing
+  exit-af-topology
+(...)
+ exit-address-family
+```
+
+- You can rearange them in any order you want
+
+```
+conf t
+ router eigrp EIGRP-FRR
+  address-family ipv4 unicast autonomous-system 65001
+   topology base
+    fast-reroute tie-break srlg-disjoint 25
+```
+
+```
+R1(config-router-af-topology)#do sh run | s router eigrp
+router eigrp EIGRP-FRR
+ !
+ address-family ipv4 unicast autonomous-system 65001
+  !
+  af-interface default
+   passive-interface
+  exit-af-interface
+  !
+  af-interface Ethernet0/0
+   no passive-interface
+  exit-af-interface
+  !
+  af-interface Ethernet0/1
+   no passive-interface
+  exit-af-interface
+  !
+  topology base
+   fast-reroute tie-break srlg-disjoint 25
+   fast-reroute load-sharing disable
+  exit-af-topology
+  network 1.1.1.1 0.0.0.0
+  network 10.1.2.0 0.0.0.255
+  network 10.1.3.0 0.0.0.255
+  network 192.168.1.0
+  eigrp router-id 1.1.1.1
+ exit-address-family
+```
+
+- Enabling this:
+
+```
+conf t
+  router eigrp EIGRP-FRR
+   address-family ipv4 unicast autonomous-system 65001
+    topology base
+     fast-reroute per-prefix ?
+        all        Enable Fast-Reroute for primary paths
+        route-map  route-map for selecting primary paths for protection
+     fast-reroute per-prefix all
+```
+
+```
+R1(config-router-af-topology)#fast-reroute per-prefix all 
+R1(config-router-af-topology)#
+*Nov 21 12:46:42.810: %BFD-6-BFD_SESS_CREATED: BFD-SYSLOG: bfd_session_created, neigh 10.1.2.2 proc:FRR, idb:Ethernet0/0 handle:1 act
+```
+
+- You got a BFD syslog message but there is no BFD session or neighbor established
+
+```
+R1#show bfd interface 
+R1#
+R1#show bfd neighbors 
+R1#
+R1#show bfd summary 
+R1#
+```
+
+- This is a backend BFD session that we cannot control
+
+- Now the route to 10.24.35.0/24 have a repair attached next hop towards the R3 IP in the CEF table
+
+```
+R1#show ip cef 10.24.35.0/24
+10.24.35.0/24
+  nexthop 10.1.2.2 Ethernet0/0
+    repair: attached-nexthop 10.1.3.3 Ethernet0/1
+R1#
+```
+
+- Now the route entry has a repair path for this prefix
+
+```
+R1#show ip route 10.24.35.0 255.255.255.0
+Routing entry for 10.24.35.0/24
+  Known via "eigrp 65001", distance 170, metric 2048000, type external
+  Redistributing via eigrp 65001
+  Last update from 10.1.2.2 on Ethernet0/0, 00:12:12 ago
+  Routing Descriptor Blocks:
+  * 10.1.2.2, from 10.1.2.2, 00:12:12 ago, via Ethernet0/0
+      Route metric is 2048000, traffic share count is 1
+      Total delay is 3000 microseconds, minimum bandwidth is 10000 Kbit
+      Reliability 255/255, minimum MTU 1500 bytes
+      Loading 1/255, Hops 0
+      Repair Path: 10.1.3.3, via Ethernet0/1
+
+R1#show ip route eigrp | b Gate
+Gateway of last resort is not set
+
+      4.0.0.0/32 is subnetted, 1 subnets
+D        4.4.4.4 [90/3589120] via 10.1.2.2, 01:13:04, Ethernet0/0
+      5.0.0.0/32 is subnetted, 1 subnets
+D        5.5.5.5 [90/3589120] via 10.1.3.3, 01:13:04, Ethernet0/1
+      10.0.0.0/8 is variably subnetted, 9 subnets, 2 masks
+D        10.2.4.0/24 [90/1029120] via 10.1.2.2, 01:13:04, Ethernet0/0
+D        10.3.5.0/24 [90/1029120] via 10.1.3.3, 01:13:04, Ethernet0/1
+D EX     10.4.6.0/24 [170/1541120] via 10.1.2.2, 01:13:04, Ethernet0/0
+D EX     10.5.7.0/24 [170/1541120] via 10.1.3.3, 01:13:04, Ethernet0/1
+D EX     10.24.35.0/24 [170/2048000] via 10.1.2.2, 00:13:26, Ethernet0/0
+      192.168.4.0/32 is subnetted, 3 subnets
+D EX     192.168.4.1 [170/3589120] via 10.1.2.2, 01:13:04, Ethernet0/0
+D EX     192.168.4.2 [170/3589120] via 10.1.2.2, 01:13:04, Ethernet0/0
+D EX     192.168.4.3 [170/3589120] via 10.1.2.2, 01:13:04, Ethernet0/0
+      192.168.5.0/32 is subnetted, 3 subnets
+D EX     192.168.5.1 [170/3589120] via 10.1.3.3, 01:13:04, Ethernet0/1
+D EX     192.168.5.2 [170/3589120] via 10.1.3.3, 01:13:04, Ethernet0/1
+D EX     192.168.5.3 [170/3589120] via 10.1.3.3, 01:13:04, Ethernet0/1
+```
+
+- We still have a single route in our table, but checking the route entry in the table we can see a 'Repair Path: 10.1.3.3, via Ethernet0/1' entry
+
+- Looking on the topology table and using the keyword `frr`, we can see the LFA entries
+
+```
+R1#show ip eigrp topology frr 
+EIGRP-IPv4 VR(EIGRP-FRR) Topology Table for AS(65001)/ID(1.1.1.1)
+Codes: P - Passive, A - Active, U - Update, Q - Query, R - Reply,
+       r - reply Status, s - sia Status 
+
+P 192.168.1.3/32, 1 successors, FD is 163840
+        via Connected, Loopback2
+P 4.4.4.4/32, 1 successors, FD is 459407360
+        via 10.1.2.2 (459407360/393871360), Ethernet0/0
+P 10.1.3.0/24, 1 successors, FD is 66191360
+        via Connected, Ethernet0/1
+P 10.24.35.0/24, 1 successors, FD is 262144000
+        via 10.1.2.2 (262144000/196608000), Ethernet0/0, serno 74
+        via 10.1.3.3 (262473326/196937326), Ethernet0/1, [LFA]
+P 192.168.4.3/32, 1 successors, FD is 459407360
+        via 10.1.2.2 (459407360/393871360), Ethernet0/0
+P 5.5.5.5/32, 1 successors, FD is 459407360
+        via 10.1.3.3 (459407360/393871360), Ethernet0/1
+P 10.1.2.0/24, 1 successors, FD is 66191360
+        via Connected, Ethernet0/0
+P 192.168.1.1/32, 1 successors, FD is 163840
+        via Connected, Loopback0
+P 10.3.5.0/24, 1 successors, FD is 131727360
+        via 10.1.3.3 (131727360/66191360), Ethernet0/1
+P 10.2.4.0/24, 1 successors, FD is 131727360
+        via 10.1.2.2 (131727360/66191360), Ethernet0/0
+P 192.168.4.2/32, 1 successors, FD is 459407360
+        via 10.1.2.2 (459407360/393871360), Ethernet0/0
+P 192.168.5.1/32, 1 successors, FD is 459407360
+        via 10.1.3.3 (459407360/393871360), Ethernet0/1
+P 192.168.4.1/32, 1 successors, FD is 459407360
+        via 10.1.2.2 (459407360/393871360), Ethernet0/0
+P 192.168.1.2/32, 1 successors, FD is 163840
+        via Connected, Loopback1
+P 192.168.5.2/32, 1 successors, FD is 459407360
+        via 10.1.3.3 (459407360/393871360), Ethernet0/1
+P 192.168.5.3/32, 1 successors, FD is 459407360
+        via 10.1.3.3 (459407360/393871360), Ethernet0/1
+P 1.1.1.1/32, 1 successors, FD is 163840
+        via Connected, Loopback3
+P 10.4.6.0/24, 1 successors, FD is 197263360
+        via 10.1.2.2 (197263360/131727360), Ethernet0/0
+P 10.5.7.0/24, 1 successors, FD is 197263360
+        via 10.1.3.3 (197263360/131727360), Ethernet0/1
+```
+
+- Assign interfaces to SRLG groups:
+
+```
+R1(config)#int e0/1 
+R1(config-if)#srlg ?
+  gid  SRLG Group ID
+
+R1(config-if)#srlg gid ?
+  <1-4294967295>  SRLG ID
+
+R1(config-if)#srlg gid 
+```
