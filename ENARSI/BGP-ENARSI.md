@@ -108,4 +108,1020 @@
 
 - Some network engineers refer to Multiprotocol BGP as MP-BGP, and others use the term MBGP. The two terms refer to the same thing
 
+- Every address family maintains a separate database and configuration for each protocol (address family plus sub-address family) in BGP
+
+- This allows for a routing policy in a different address family, even though the router uses the same BGP session with the other router (BGP includes an AFI and a SAFI with every route advertisement to differentiate between the AFI and SAFI databases)
+
+#### Inter-Router Communication
+
+- BGP does not use hello packets to discover neighbors, as do IGP protocols, and two BGP neighbors cannot discover each other dynamically, as is possible with OSPF
+
+- BGP was designed as an inter-autonomous routing protocol, implying that neighbor adjacencies should not change frequently and are coordinated. BGP neighbors are defined by IP addresses
+
+- BGP uses TCP port 179 to communicate with other routers
+
+- TCP allows for handling of fragmentation, sequencing, reliability (acknowledgement and retransmission) of communication packets
+
+- Most recent implementations of BGP set the do-not-fragment (DF) bit to prevent fragmentation and rely on path MTU discovery
+
+- IGPs follow the physical topology because the sessions are formed with hellos that cannot cross network boundaries (that is, single-hop only)
+
+- BGP uses TCP which is capable of crossing network boundaries (that is, multi-hop capable)
+
+- While BGP can form neighbor adjacencies that are directly connected, it can also form adjacencies that are multiple hops away
+
+- A BGP session refers to the established adjacency between two BGP routers
+
+- Multi-hop sessions require that the router use an underlying route installed into the RIB (static or from any routing protocol) to establish the TCP session with the remote endpoint
+
+- Below, R1 was able to establish a direct BGP session with R2
+
+- In addition, R2 is able to establish a BGP session with R4, even though it passes through R3
+
+- R1 and R2 use a directly connected route to locate each other
+
+- R2 uses a static route to reach the 10.34.1.0/24 network, and R4 has a static route to reach the 10.23.1.0/24 network
+
+- R3 is unaware that R2 and R4 have established a BGP session even though the packets flow through R3
+
+![bgp-single-and-multihop-session](./bgp-single-and-multihop-session.png)
+
+- BGP networks connected to the same network use the ARP table to locate the IP address of the peer
+
+- Multi-hop BGP sessions require routing table information for finding the IP address of the peer
+
+- It is common to have a static route or an IGP running between iBGP neighbors for providing the topology path information to establish the BGP TCP session. A default route is not sufficient to establish a multi-hop BGP session
+
+- BGP can be thought as a control plane routing proticol or as an application because it allows for the exchange of routes with a peer that is multiple hops away
+
+- R2 has established a multi-hop BGP session with R4. R3 does not require a BGP session with D2 or R4, but it does need to know all the routes to be forwarded through it
+
+#### BGP Messages
+
+- BGP communication uses four message types
+
+- BGP message types
+
+```
+Type        Name                    Funtional Overview
+
+1           OPEN                    Sets up and establishes BGP adjacency
+
+2           UPDATE                  Advertises, updates, or withdrawn routes
+
+3           NOTIFICATION            Indicates an error condition to a BGP neighbor
+
+4           KEEPALIVE               Ensures that BGP neighbors are still alive
+```
+
+- **OPEN**
+
+- An OPEN message is used to establish a BGP adjacency
+
+- Both sides negotiate session capabilities before BGP peering is established
+
+- An OPEN messsage contains the BGP version number, the ASN of the originating router, the hold time, the BGP identifier, and other optional parameters that establish the session capabilities
+
+- **Hold Time**: The Hold Time field in the OPEN message sets the proposed *hold timer* value, in seconds, for each BGP neighbor. When established a BGP session, the routers use the smaller hold time value contained in the two router's OPEN messages. The hold time value must be at least 3 seconds, or the hold time is set to 0 to disable KEEPALIVE messages. For Cisco routers, the default hold time is 180 seconds
+
+- **BGP Identifier**: BGP router ID (RID) is a 32-bit unique number that identifies the BGP router in the advertised prefixes. The RID can be used as a loop-prevention mechanism for routes advertised within an autonomous system. The RID can be set manually or dynamically for BGP. A non-zero value must be set in order for routers to become neighbors
+
+- **KEEPALIVE**
+
+- BGP does not rely on the TCP connection state to ensure that the neighbors are still alive
+
+- KEEPALIVE messages are exchanged every one-third of the hold timer agreed upon between the two BGP routers
+
+- Cisco devices have a default hold time of 180 seconds, so the default keepalive interval is 60 seconds
+
+- If the hold time is set to 0, no KEEPALIVE messages are sent between the BGP neighbors
+
+- **UPDATE**:
+
+- An UPDATE message advertises any feasible routes, withdraws previously advertised routes, or can do both
+
+- The UPDATE messages includes prefixes in the NLRI PA, as well as other associated BGP PAs
+
+- Prefixes that need to be withdrawn are advertised with the WWITHDRAWN ROUTES field of the UPDATE message
+
+- An UPDATE message can act as a keepalive to reduce unnecessary traffic
+
+- Upon receipt of an UPDATE or KEEPALIVE, the hold timer resets to the initial value
+
+- If the hold timer reaches 0, the BGP session is torn down, routes from that neighbor are removed, and an appropriate update route withdraw message is sent to other BGP neighbors for the affected prefixes
+
+- The hold time is a heartbeat mechanism for BGP neighbors to ensure that a neighbor is healthy and alive
+
+- **NOTIFICATION**:
+
+- A NOTIFICATION message is sent when an error is detected with the BGP session, such as a hold timer expiring, neighbor capabilities changing, or a BGP session reset being requested
+
+- This causes the BGP connection to close
+
+#### BGP Neighbor States
+
+- BGP forms a TCP session with neighbor routers called peers. BGP uses a *finite-state machine* (FSM) to maintain a table of all BGP peers and their operational status
+
+- A BGP session may report the following states:
+
+    - Idle
+
+    - Connect
+
+    - Active
+
+    - OpenSent
+
+    - OpenConfirm
+
+    - Established
+
+- Below is shown the BGP FSM
+
+![bgp-finite-state-machine](./bgp-finite-state-machine.png)
+
+- **Idle**
+
+- Idle is the first state of the BGP FSM. BGP detects a start event and tries to initiate a TCP connection to the BGP peer and also listens for a new connection from a peer router
+
+- If an error caused BGP to go back to the Idle state a second time, the ConnectRetry timer is set to 60 seconds and must decrement to 0 before the connection can be initiated again
+
+- Further state failures can leave the Idle state result in the ConnectRetry timer doubling the length from the previous time
+
+- **Connect**
+
+- In the Connect state, BGP initiates the TCP connection
+
+- If the three-way TCP handshake completes, the established BGP session resets the ConnectRetry timer, sends the Open message to the neighbor, and changes to the OpenSent state
+
+- If the ConnectRetry timer depletes before this stage is complete, a new TCP connection is attempted, the ConnectRetry timer is reset, and it stays in Connect
+
+- If the TCP connection fails, the state changes to Active
+
+- For any other event, the state is changed to Idle
+
+- BGP routers use TCP port 179 to listen for incoming connections and as the destination port to connect to BGP peers
+
+- The router initiating the outgoing TCP connection uses a random source port and the destination port 179
+
+- Below is shown an established BGP session with the command `show tcp brief` displaying the active TCP sessions between the routers
+
+```
+R1(config-router)#do sh tcp brief
+TCB       Local Address               Foreign Address             (state)
+7B643476E2D8  10.1.12.1.24703            10.1.12.2.179               ESTAB
+
+R2(config-router)#do sh tcp brief 
+TCB       Local Address               Foreign Address             (state)
+7227FF34F9B0  10.1.12.2.179              10.1.12.1.24703             ESTAB
+```
+
+- Notice that TCP source port for R1 is 24703, and the destination port for R2 is 179; this means R1 initiated the connection
+
+- **Active**
+
+- In the Active state, BGP starts a new three-way TCP handshake
+
+- If a connection is established, an OPEN message is sent, the hold timer is set to 4 minutes, and the state moves to OpenSent
+
+- If this attempt for TCP connection fails, the state moves back to the Connect state and resets the ConnectRetry timer
+
+- **OpenSent**
+
+- In the OpenSent state, an OPEN message has been sent from the originating router and is awaiting for an OPEN message from the other router
+
+- When the originating router receives the OPEN message from the other router, both OPEN messages are checked for errors
+
+- The following items are checked:
+
+    - BGP versions must match
+
+    - The source IP address of the OPEN message must match the IP address that is configured for the neighbor
+
+    - The AS number in the OPEN message must match what is configured for the neighbor
+
+    - BGP identifiers (RIDs) must be unique. If a RID does not exist, this condition is not met
+
+    - Security parameters (such as password and time-to-live [TTL]) must be set appropriately
+
+- If the OPEN message does not have any errors, the hold time is negotiated (using the lower value), and a KEEPALIVE message is sent (assuming that is not set to 0)
+
+- The connection state is then moved to OpenConfirm
+
+- If an error is found in the OPEN message, a NOTIFICATION message is sent, and the state is moved back to Idle
+
+- If TCP receives a disconnect message, BGP closes the connection, resets the ConnectRetry timer, and sets the state to Active
+
+- Any other event in this process results in the state moving to Idle
+
+- **OpenConfirm**
+
+- In the OpenConfirm state, BGP waits for a KEEPALIVE or NOTIFICATION message
+
+- Upon receipt of a neighbor's KEEPALIVE, the state is moved to Established
+
+- If the hold timer expires, a stop event occurs, or a NOTIFICATION message is received, the state is moved to Idle
+
+- **Established**
+
+- In the Established state, the BGP session is established
+
+- BGP neighbors exchange routes through UPDATE messages
+
+- As UPDATE or KEEPALIVE messages are received, the hold timer is reset 
+
+- If the hold timer expires, an error is detected, and BGP moves the neighbor back to the Idle state
+
+```
+R2#debug ip bgp 10.1.12.1 
+BGP debugging is on for neighbor 10.1.12.1 for address family: IPv4 Unicast 
+R2#
+R2#
+R2#
+R2#clear ip bgp *     
+R2#
+*Nov 28 2026 21:56:47.562: BGP: 10.1.12.1 went from Established to Closing
+*Nov 28 2026 21:56:47.562: BGP: ses global 10.1.12.1 (0x722800A96828:1) Send NOTIFICATION 6/4 (Administrative Reset) 0 bytes 
+*Nov 28 2026 21:56:47.562: %BGP-3-NOTIFICATION_MANY: sent to 1 sessions 6/4 (Administrative Reset) for all peers
+*Nov 28 2026 21:56:47.562: BGP: system reset due to User reset
+*Nov 28 2026 21:56:47.563: BGP: nbr_topo global 10.1.12.1 IPv4 Unicast:base (0x722800A96828:1) NSF delete stale NSF not active
+*Nov 28 2026 21:56:47.563: BGP: nbr_topo global 10.1.12.1 IPv4 Unicast:base (0x722800A96828:1) NSF no stale paths state is NSF not active
+*Nov 28 2026 21:56:47.563: BGP: nbr_topo global 10.1.12.1 IPv4 Unicast:base (0x722800A96828:1) Resetting ALL counters.
+*Nov 28 2026 21:56:47.563: BGP: nbr global 10.1.12.1 Active open failed - can't get active topologies
+*Nov 28 2026 21:56:47.563: BGP: nbr_topo global 10.1.12.1 IPv4 Unicast:base (0x722800A96828:1) NSF delete stale NSF not active
+*Nov 28 2026 21:56:47.563: BGP: nbr_topo global 10.1.12.1 IPv4 Unicast:base (0x722800A96828:1) NSF no stale paths state is NSF not active
+*Nov 28 2026 21:56:47.563: BGP: nbr_topo global 10.1.12.1 IPv4 Unicast:base (0x722800A96828:1) Resetting ALL counters.
+*Nov 28 2026 21:56:47.563: BGP: 10.1.12.1(0x722800A96828) closing
+*Nov 28 2026 21:56:47.563: BGP: ses global 10.1.12.1 (0x722800A96828:1) Session close and reset neighbor 10.1.12.1 topostate
+*Nov 28 2026 21:56:47.563: BGP: nbr_topo global 10.1.12.1 IPv4 Unicast:base (0x722800A96828:1) Resetting ALL counters.
+*Nov 28 2026 21:56:47.563: BGP: 10.1.12.1 went from Closing to Idle
+*Nov 28 2026 21:56:47.563: %BGP-5-ADJCHANGE: neighbor 10.1.12.1 Down User reset
+*Nov 28 2026 21:56:47.563: %BGP_SESSION-5-ADJCHANGE: neighbor 10.1.12.1 IPv4 Unicast topology base removed from session  User reset
+*Nov 28 2026 21:56:47.563: BGP: ses global 10.1.12.1 (0x722800A96828:1) Removed topology IPv4 Unicast:base
+*Nov 28 2026 21:56:47.563: BGP: ses global 10.1.12.1 (0x722800A96828:1) Removed last topology
+*Nov 28 2026 21:56:47.563: BGP: nbr global 10.1.12.1 Open active delayed 7168ms (35000ms max, 60% jitter)
+*Nov 28 2026 21:56:47.563: BGP: nbr global 10.1.12.1 Active open failed - open timer running
+*Nov 28 2026 21:56:47.563: BGP: topo global:IPv4 Unicast:base Scanning routing tables
+*Nov 28 2026 21:56:47.563: BGP: Applying map to find origin for 2.2.2.2/32
+*Nov 28 2026 21:56:47.563: BGP: topo global:IPv4 Multicast:base Scanning routing tables
+R2#
+*Nov 28 2026 21:56:47.563: BGP: topo global:L2VPN E-VPN:base Scanning routing tables
+*Nov 28 2026 21:56:47.563: BGP: topo global:MVPNv4 Unicast:base Scanning routing tables
+R2#
+*Nov 28 2026 21:56:54.341: BGP: 10.1.12.1 active went from Idle to Active
+*Nov 28 2026 21:56:54.341: BGP: 10.1.12.1 open active, local address 10.1.12.2
+*Nov 28 2026 21:56:54.344: BGP: ses global 10.1.12.1 (0x722800A96740:0) act Adding topology IPv4 Unicast:base
+*Nov 28 2026 21:56:54.344: BGP: ses global 10.1.12.1 (0x722800A96740:0) act Send OPEN
+*Nov 28 2026 21:56:54.344: BGP: ses global 10.1.12.1 (0x722800A96740:0) act Building Enhanced Refresh capability
+*Nov 28 2026 21:56:54.344: BGP: 10.1.12.1 active went from Active to OpenSent
+*Nov 28 2026 21:56:54.344: BGP: 10.1.12.1 active sending OPEN, version 4, my as: 65002, holdtime 180 seconds, ID 2020202
+*Nov 28 2026 21:56:54.345: BGP: 10.1.12.1 active rcv message type 1, length (excl. header) 48
+*Nov 28 2026 21:56:54.345: BGP: ses global 10.1.12.1 (0x722800A96740:0) act Receive OPEN
+*Nov 28 2026 21:56:54.345: BGP: 10.1.12.1 active rcv OPEN, version 4, holdtime 180 seconds
+*Nov 28 2026 21:56:54.345: BGP: 10.1.12.1 active rcv OPEN w/ OPTION parameter len: 38
+*Nov 28 2026 21:56:54.345: BGP: 10.1.12.1 active rcvd OPEN w/ optional parameter type 2 (Capability) len 6
+*Nov 28 2026 21:56:54.345: BGP: 10.1.12.1 active OPEN has CAPABILITY code: 1, length 4
+*Nov 28 2026 21:56:54.346: BGP: 10.1.12.1 active OPEN has MP_EXT CAP for afi/safi: 1/1
+*Nov 28 2026 21:56:54.346: BGP: 10.1.12.1 active rcvd OPEN w/ optional parameter type 2 (Capability) len 2
+*Nov 28 2026 21:56:54.346: BGP: 10.1.12.1 active OPEN has CAPABILITY code: 128, length 0
+*Nov 28 2026 21:56:54.346: BGP: 10.1.12.1 active OPEN has ROUTE-REFRESH capability(old) for all address-families
+*Nov 28 2026 21:56:54.346: BGP: 10.1.12.1 active rcvd OPEN w/ optional parameter type 2 (Capability) len 2
+*Nov 28 2026 21:56:54.346: BGP: 10.1.12.1 active OPEN has CAPABILITY code: 2, length 0
+*Nov 28 2026 21:56:54.346: BGP: 10.1.12.1 active OPEN has ROUTE-REFRESH capability(new) for all address-families
+*Nov 28 2026 21:56:54.346: BGP: 10.1.12.1 active rcvd OPEN w/ optional parameter type 2 (Capability) len 8
+*Nov 28 2026 21:56:54.346: BGP: 10.1.12.1 active OPEN has CAPABILITY code: 5, length 6
+*Nov 28 2026 21:56:54.346: BGP: ses global 10.1.12.1 (0x722800A96740:0) act  OPEN has ENHE cap
+*Nov 28 2026 21:56:54.346: BGP: ses global 10.1.12.1 (0x722800A96740:0) act ENHE CAP for 1/1 received. 
+*Nov 28 2026 21:56:54.346: BGP: 10.1.12.1 active rcvd OPEN w/ optional parameter type 2 (Capability) len 2
+*Nov 28 2026 21:56:54.346: BGP: 10.1.12.1 active OPEN has CAPABILITY code: 70, length 0
+*Nov 28 2026 21:56:54.346: BGP: ses global 10.1.12.1 (0x722800A96740:0) act Enhanced Refresh cap received in open message
+*Nov 28 2026 21:56:54.346: BGP: 10.1.12.1 active rcvd OPEN w/ optional parameter type 2 (Capability) len 6
+*Nov 28 2026 21:56:54.346: BGP: 10.1.12.1 active OPEN has CAPABILITY code: 65, length 4
+*Nov 28 2026 21:56:54.346: BGP: 10.1.12.1 active OPEN has 4-byte ASN CAP for: 65001
+*Nov 28 2026 21:56:54.346: BGP: 10.1.12.1 active rcvd OPEN w/ remote AS 65001, 4-byte remote AS 65001
+*Nov 28 2026 21:56:54.346: BGP: 10.1.12.1 active went from OpenSent to OpenConfirm
+*Nov 28 2026 21:56:54.346: BGP: 10.1.12.1 active went from OpenConfirm to Established
+*Nov 28 2026 21:56:54.346: BGP: ses global 10.1.12.1 (0x722800A96740:1) act Assigned ID
+*Nov 28 2026 21:56:54.346: BGP: ses global 10.1.12.1 (0x722800A96740:1) Up
+R2#
+*Nov 28 2026 21:56:54.346: %BGP-5-ADJCHANGE: neighbor 10.1.12.1 Up 
+R2#
+*Nov 28 2026 21:56:55.365: BGP_Router: unhandled major event code 128, minor 0
+(...)
+R2#show ip bgp summary 
+BGP router identifier 2.2.2.2, local AS number 65002
+BGP table version is 3, main routing table version 3
+2 network entries using 496 bytes of memory
+2 path entries using 272 bytes of memory
+2/2 BGP path/bestpath attribute entries using 608 bytes of memory
+1 BGP AS-PATH entries using 24 bytes of memory
+0 BGP route-map cache entries using 0 bytes of memory
+0 BGP filter-list cache entries using 0 bytes of memory
+BGP using 1400 total bytes of memory
+BGP activity 4/2 prefixes, 4/2 paths, scan interval 60 secs
+2 networks peaked at 20:49:29 Nov 28 2026 UTC (01:07:45.569 ago)
+
+Neighbor        V           AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd
+10.1.12.1       4        65001       5       5        3    0    0 00:00:20        1
+R2#un all
+All possible debugging has been turned off
+```
+
+### Basic BGP Configuration
+
+- When configuring BGP, it is best to think of the configuration from a modular perspective
+
+- BGP router configuration requires the following components:
+
+    - **BGP session parameters**: BGP session parameters provide settings that involve establishing communication to the remote BGP neighbor. Session settings include the ASN of the BGP peer, authentication, keepalive timers, and source and destination IP address settings for the session
+
+    - **Address family initialization**: The address family is initialized under the BGP router configuration mode. Network advertisement and summarization occur within the address family
+
+    - **Activation of the address family on the BGP peer**: An address family must be activated for a BGP peer in order for BGP to initiate a session with that peer
+
+    - The router's IP address is added to the neighbor table, and BGP attempts to establish a BGP session or accepts a BGP session initiated from the peer router
+
+- BGP configuration involves the following steps:
+
+    - **Step 1**: Initialize the BGP process with the global command `router bgp <as-number>`
+
+    - **Step 2**: Statically define the BGP router ID (RID) (optional). The dynamic RID allocation logic uses the highest IP address of any up loopback interfaces. If there is not an up loopback interface, then the highest IP address of any active up interfaces becomes the RID when the BGP process initializes. To ensure that the RID does not change, a static RID is assigned (typically represented as an IPv4 address that resides on the router, such as an loopback address). Any IPv4 address can be used, including IP addresses not configured on the router. Statically configuring the BGP RID using the command `bgp router-id <router-id>` is a best practice. When the router ID changes, all BGP sessions reset and need to be reestablished
+
+    - **Step 3**: Identify the BGP neighbor's IP address and autonomous system number with the BGP router configuration command `neighbor <ip-address> remote-as <as-number>`
+
+    - **Step 4**: Specify the source interface for the bgp session (optional). It is important to understand the traffic flow of BGP packets between peers. The source IP address of the BGP packets still reflects the IP address of the outbound interface. When a BGP packet is received, the router correlates the source IP address of the packet to the IP address configured for that neighbor. If the BGP packet source does not match an entry in the neighbor table, the packet cannot be associated with a neighbor and is discarded. You specify the interface for the BGP session for a specific neighbor with the command `neighbor <ip-address> update-source <interface-id>`
+
+    - **Step 5**: Enable BGP authentication (optional). BGP supports authentication of BGP peers using Message Digest 5 (MD5) authentication hash to prevent manipulation of BGP packets. BGP sessions that do not use authentication could potentially have spoofed updates inserted with false update messages. To enable BGP authentication, place the command `neighbor <ip-address> password <password>` under the neighbor session parameters
+
+    - **Step 6**: Modify the BGP timers (optional). BGP relies on a stable network topology due to the sizing of a routing table. BGP KEEPALIVE and UPDATE messages ensure that the BGP neighbor is established. The default hold timer requires that a packet is received every 3 minutes (180 seconds) to maintain the BGP session. The hold timer is negotiated when the BGP session is first established. By default, BGP sends a KEEPALIVE message to a BGP neighbor every 60 seconds. The BGP keepalive timer and hold timer can be set at the process level or per neighbor session. Some designs may require BGP timers to be set more aggresively or adaptably, depending upon the design. The BGP timers can be modified for a session with the command `neighbor <ip-address> timers <keepalive> holdtime <minimum-holdtime>` 
+
+    - **NOTE**: IOS-XE activates the IPv4 address family by default. This simplifies the configuration in the IPv4 environment because steps 7 and 8 are optional with the default behaviour but may cause confusion when working with other address families. The BGP router configuration command `no bgp default ipv4-unicast` disables the automatic activation of the IPv4 AFI so that steps 7 and 8 are required
+
+    - **Step 7**: Initialize the address family with the BGP router configuration command `address-family <afi> <safi>`. Examples of AFI are IPv4 and IPv6 and examples of SAFIs are unicast and multicast
+
+    - **Step 8**: Activate the address family for the BGP neighbor by using the BGP address family configuration command `neighbor <ip-address> activate`
+
+- **NOTE**: On IOS-XE devices, the default SAFI for IPv4 and IPv6 is unicast and is optional
+
+- Below is shown a topology for a simple eBGP configuration
+
+- Below is demonstrated how to configure R1 and R2 using the IOS default and optional IPv4 AFI modifier CLI syntax. R1 is configured using the default IPv4 address family enabled, and R2 disables the IOS's default IPv4 address family and manually activates it for the neighbor 10.1.12.1
+
+- The command `no bgp default ipv4-unicast` is not necessary on R2, and BGP will work properly for IPv4 prefixes, but using this command makes it easier to standardize behaviour when working with other address families, such as IPv6. Both devices modify the optional BGP session's settings
+
+    - Authentication is enabled with the password CISCOBGP
+
+    - R1 sets the BGP hello timer to 10 seconds and the hold timer to 40 seconds. R2 sets the BGP hello timer to 15 seconds the hold timer to 50 seconds
+
+![simple-ebgp-topology](./simple-ebgp-topology.png)
+
+![basic-bgp-cml-topology](./basic-bgp-cml-topology.png)
+
+- R1:
+
+```
+conf t
+ router bgp 65100
+  neighbor 10.1.2.2 remote-as 65200
+  neighbor 10.1.2.2 password CISCOBGP
+  neighbor 10.1.2.2 timers 10 40
+```
+
+- R2:
+
+```
+conf t
+ router bgp 65200
+  no bgp default ipv4-unicast
+  neighbor 10.1.2.1 remote-as 65100
+  neighbor 10.1.2.1 password CISCOBGP
+  neighbor 10.1.2.1 timers 15 50
+  !
+  address-family ipv4
+   neighbor 10.1.2.1 activate
+  exit-address-family
+```
+
+#### Verification of BGP Sessions
+
+- You verify a BGP session by using the command `show bgp <afi> <safi> summary`. Below is shown the BGP IPv4 unicast summary
+
+- Notice that the BGP RID and the table version are the first components shown
+
+- The Up/Down column indicates that the BGP session is up for 7 minutes
+
+```
+R1(config-router)#do sh bgp ipv4 unicast summ
+BGP router identifier 192.168.1.3, local AS number 65100
+BGP table version is 5, main routing table version 5
+2 networks peaked at 19:06:30 Nov 29 2026 UTC (00:07:14.959 ago)
+
+Neighbor        V           AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd
+10.1.2.2        4        65200      40      51        5    0    0 00:07:30        0
+```
+
+- **NOTE**: Earlier commands, such as `show ip bgp summary`, came out before MP-BGP and do not provide a structure for the current multiprotocol capabilities in BGP. Using the AFI and SAFI syntax ensures consistency for the commands, regardless of the information exchanged by BGP
+
+- It will become more apparent when working with address families like IPv6, VPNv4 or VPNv6
+
+- Explanation of the fields from the BGP table
+
+```
+Field                       Description
+
+Neighbor                    IP address of the BGP peer
+
+V                           BGP version used by the BGP peer
+
+AS                          Autonomous system number of the BGP peer
+
+MsgRcvd                     Count of messages received from the BGP peer
+
+MsgSent                     Count of messages sent to the BGP peer
+
+TblVer                      Last version of the BGP database sent to the peer
+
+InQ                         Number of messages received from the peer and queued to be processed
+
+OutQ                        Number of messages queued to be sent to the peer
+
+Up/Down                     Length of time the BGP session is established, or the current status if the session is not in an established state
+
+State/PfxRcd                Current BGP peer state and the number of prefixes received from the peer
+```
+
+- You can get BGP neighbor session state, timers and other essential peering information by using the command `show bgp <afi> <safi> neighbors <ip-address>` command
+
+- Notice that the BGP hold time has negotiated to 40 based on R1's session settings
+
+```
+R2#show bgp ipv4 unicast neighbors 10.1.2.1
+BGP neighbor is 10.1.2.1,  remote AS 65100, external link
+  BGP version 4, remote router ID 192.168.1.3
+  BGP state = Established, up for 00:44:37
+  Last read 00:00:02, last write 00:00:07, hold time is 40, keepalive interval is 13 seconds
+  Configured hold time is 50, keepalive interval is 15 seconds
+  Minimum holdtime from neighbor is 0 seconds
+  Neighbor sessions:
+    1 active, is not multisession capable (disabled)
+  Neighbor capabilities:
+    Route refresh: advertised and received(new)
+    Four-octets ASN Capability: advertised and received
+    Address family IPv4 Unicast: advertised and received
+    Enhanced Refresh Capability: advertised and received
+    Multisession Capability: 
+    Stateful switchover support enabled: NO for session 1
+  Message statistics:
+    InQ depth is 0
+    OutQ depth is 0
+    
+                         Sent       Rcvd
+    Opens:                  1          1
+    Notifications:          0          0
+    Updates:                1          1
+    Keepalives:           215        281
+    Route Refresh:          0          0
+    Total:                217        283
+  Do log neighbor state changes (via global configuration)
+  Default minimum time between advertisement runs is 30 seconds
+
+ For address family: IPv4 Unicast
+  Session: 10.1.2.1
+  BGP table version 1, neighbor version 1/0
+  Output queue size : 0
+  Index 1, Advertise bit 0
+  1 update-group member
+  Slow-peer detection is disabled
+  Slow-peer split-update-group dynamic is disabled
+                                 Sent       Rcvd
+  Prefix activity:               ----       ----
+    Prefixes Current:               0          0
+    Prefixes Total:                 0          0
+    Implicit Withdraw:              0          0
+    Explicit Withdraw:              0          0
+    Used as bestpath:             n/a          0
+    Used as multipath:            n/a          0
+    Used as secondary:            n/a          0
+
+                                   Outbound    Inbound
+  Local Policy Denied Prefixes:    --------    -------
+    Total:                                0          0
+  Number of NLRIs in the update sent: max 0, min 0
+  Last detected as dynamic slow peer: never
+  Dynamic slow peer recovered: never
+  Refresh Epoch: 1
+  Last Sent Refresh Start-of-rib: never
+  Last Sent Refresh End-of-rib: never
+  Last Received Refresh Start-of-rib: never
+  Last Received Refresh End-of-rib: never
+                                       Sent       Rcvd
+        Refresh activity:              ----       ----
+          Refresh Start-of-RIB          0          0
+          Refresh End-of-RIB            0          0
+
+  Address tracking is enabled, the RIB does have a route to 10.1.2.1
+  Route to peer address reachability Up: 1; Down: 0
+    Last notification 00:45:50
+  Connections established 1; dropped 0
+  Last reset never
+  External BGP neighbor configured for connected checks (single-hop no-disable-connected-check)
+  Interface associated: GigabitEthernet0/0 (peering address in same link)
+  Transport(tcp) path-mtu-discovery is enabled
+  Graceful-Restart is disabled
+  SSO is disabled
+Connection state is ESTAB, I/O status: 1, unread input bytes: 0            
+Connection is ECN Disabled, Mininum incoming TTL 0, Outgoing TTL 1
+Local host: 10.1.2.2, Local port: 179
+Foreign host: 10.1.2.1, Foreign port: 51824
+Connection tableid (VRF): 0
+Maximum output segment queue size: 50
+
+Enqueued packets for retransmit: 0, input: 0  mis-ordered: 0 (0 bytes)
+
+Event Timers (current time is 0x2A2680):
+Timer          Starts    Wakeups            Next
+Retrans           217          0             0x0
+TimeWait            0          0             0x0
+AckHold           283        268             0x0
+SendWnd             0          0             0x0
+KeepAlive           0          0             0x0
+GiveUp              0          0             0x0
+PmtuAger            0          0             0x0
+DeadWait            0          0             0x0
+Linger              0          0             0x0
+ProcessQ            0          0             0x0
+
+iss: 1021246906  snduna: 1021251072  sndnxt: 1021251072
+irs: 2470564168  rcvnxt: 2470569588
+
+sndwnd:  15149  scale:      0  maxrcvwnd:  16384
+rcvwnd:  15358  scale:      0  delrcvwnd:   1026
+
+SRTT: 1000 ms, RTTO: 1003 ms, RTV: 3 ms, KRTT: 0 ms
+minRTT: 0 ms, maxRTT: 1000 ms, ACK hold: 200 ms
+uptime: 2677613 ms, Sent idletime: 2082 ms, Receive idletime: 2282 ms 
+Status Flags: passive open, gen tcbs
+Option Flags: nagle, path mtu capable, md5, Retrans timeout
+IP Precedence value : 6
+
+Datagrams (max data segment is 1460 bytes):
+Rcvd: 499 (out of order: 0), with data: 283, total data bytes: 5419
+Sent: 490 (retransmit: 0, fastretransmit: 0, partialack: 0, Second Congestion: 0), with data: 217, total data bytes: 4165
+          
+ Packets received in fast path: 0, fast processed: 0, slow path: 0
+ fast lock acquisition failures: 0, slow path: 0
+TCP Semaphore      0x10D788B4  FREE 
+```
+
+#### Route Advertisement
+
+- BGP uses three tables for maintaining the network paths and path attributes (PAs) for a prefix
+
+- The following list briefly explains the BGP tables
+
+    - **Adj-RIB-in**: Contains the routes in original form (that is, from before inbound route policies were processed). The table is purged after all route policies are processed to save memory
+
+    - **Loc-RIB**: Contains all the routes that originated locally or were received from other BGP peers. After NLRI routes pass the validity and next-hop reachability check, the BGP best-path algorithm selects the best NLRI for a specific prefix. The Loc-RIB table is the table used for presenting routes to the IP routing table 
+
+    - **Adj-RIB-out**: Contains the routes after outbound route policies have been processed
+
+- You install network prefixes in the BGP Loc-RIB with the command `network <network> mask <subnet-mask> [route-map <route-map-name>]` under the appropriate BGP address family configuration
+
+- The optional `route-map` provides a method to set specific BGP PAs when the prefix installs into the Loc-RIB
+
+- Route maps are discussed later
+
+- The BGP `network` statements do not enable OSPF for a specific interface. Instead, they identify a specific network prefix to be installed into the Loc-RIB table
+
+- After you enter a BGP `network` statement, the BGP process searches the global RIB for an exact network match
+
+- The network can be a connected network, a secondary connected network, or any route from a routing protocol
+
+- After verifying that the `network` statement matches a route in the RIB, the prefix is installed into the Loc-RIB table
+
+- As the BGP prefix is installed into the Loc-RIB, the following BGP PAs are set depending of the RIB prefix type:
+
+    - **Connected network**: The BGP next-hop attribute is set to 0.0.0.0, the BGP Origin attribute is set to i (for IGP), and the BGP weight is set to 32768
+
+    - **Static route or routing protocol**: The BGP next-hop attribute is set to the next-hop IP address in the RIB, the BGP Origin attribute is set to i (for IGP), the BGP weight is set to 32768, and the multi-exit discriminator (MED) is set to the IGP metric
+
+- Not every route in the Loc-RIB table is advertised to a BGP peer
+
+- All routes in the Loc-RIB table follow this process for advertisement to BGP peers:
+
+    - **Step 1**: Verify that the route is valid and that the next-hop address can be resolved in the RIB. If the next-hop check fails, the route remains but does not process further
+
+    - **Step 2**: Process any specific outbound route policies. After processing, if the route was not denied by the outbound policies, the route is maintained in the Adj-RIB-Out for later reference
+
+    - **Step 3**: Advertise the route to BGP peers. If the route's next-hop BGP PA is 0.0.0.0, the next-hop address is changed to the IP address of the BGP session
+
+- Below is illustrated the concept of installing the routes from the RIB via the `network` statement and then advertising them to BGP peers
+
+![bgp-network-statement-advertising-check](./bgp-network-statement-advertising-check.png)
+
+- **NOTE**: By default BGP only advertises the best path to other BGP peers, regardless of the number of routes (that is, NLRI routes) in the BGP Loc-RIB table
+
+- Below, the topology expands on the previous one, where R1 had already an eBGP session established with R2
+
+- Now, R1 has multiple routes learned from static routes, EIGRP, and OSPF
+
+- Notice that R3's loopback was learned through EIGRP, R4's loopback is reached using a static route, and R5's loopback is learned from OSPF
+
+![routes-multiple-protocols-bgp](./routes-multiple-protocols-bgp.png)
+
+![multiple-route-sources-bgp-topology-cml](./multiple-route-sources-bgp-topology-cml.png)
+
+- R1's routing table:
+
+```
+R1#show ip route | b Gate
+Gateway of last resort is not set
+
+      10.0.0.0/8 is variably subnetted, 8 subnets, 2 masks
+C        10.1.12.0/24 is directly connected, GigabitEthernet0/3
+L        10.1.12.1/32 is directly connected, GigabitEthernet0/3
+C        10.1.13.0/24 is directly connected, GigabitEthernet0/0
+L        10.1.13.1/32 is directly connected, GigabitEthernet0/0
+C        10.1.14.0/24 is directly connected, GigabitEthernet0/1
+L        10.1.14.1/32 is directly connected, GigabitEthernet0/1
+C        10.1.15.0/24 is directly connected, GigabitEthernet0/2
+L        10.1.15.1/32 is directly connected, GigabitEthernet0/2
+      192.168.1.0/32 is subnetted, 1 subnets
+C        192.168.1.1 is directly connected, Loopback0
+      192.168.2.0/32 is subnetted, 1 subnets
+B        192.168.2.2 [20/0] via 10.1.12.2, 00:39:23
+      192.168.3.0/32 is subnetted, 1 subnets
+D        192.168.3.3 [90/130816] via 10.1.13.3, 00:37:01, GigabitEthernet0/0
+      192.168.4.0/32 is subnetted, 1 subnets
+S        192.168.4.4 [1/0] via 10.1.14.4
+      192.168.5.0/32 is subnetted, 1 subnets
+O        192.168.5.5 [110/2] via 10.1.15.5, 00:31:49, GigabitEthernet0/2
+```
+
+- All the routes in R1's routing table can be advertised into BGP
+
+- Below we can see how to advertise the loopback interfaces of R3, R4 and R5 using network statements on R1
+
+- Specifying every prefix that should be advertises seem tedious, so R5's loopback interface is injected into BGP through redistribution of OSPF into BGP
+
+- R2's configuration resides under the `address-family ipv4 unicast` because the default IPv4 unicast address family has been disabled
+
+- R1:
+
+```
+conf t
+ router bgp 65100
+  bgp router-id 192.168.1.1
+  neighbor 10.1.12.2 remote-as 65200
+  network 10.1.12.0 mask 255.255.255.0
+  network 192.168.1.1 mask 255.255.255.255
+  network 192.168.3.3 mask 255.255.255.255
+  network 192.168.4.4 mask 255.255.255.255
+  redistribute ospf 110
+```
+
+- R2:
+
+```
+conf t
+ router bgp 65200
+  bgp router-id 192.168.2.2
+  no bgp default ipv4-unicast
+  neighbor 10.1.12.1 remote-as 65100
+  address-family ipv4 unicast
+   neighbor 10.1.12.1 activate
+   network 10.1.12.0 mask 255.255.255.0
+   network 192.168.2.2 mask 255.255.255.255
+```
+
+- Redistributing routes learned from IGP into BGP is completely safe; however, redistributing routes learned from BGP into an IGP should be done with caution
+
+- BGP is designed for large scale and can handle a routing table the size of the internet (940000+ prefixes), whereas IGPs could have scalability problems with fewer than 20.000 routes
+
+#### Receiving and Viewing Routes
+
+- Not every prefix in the Loc-RIB table is advertised to a BGP peer or installed into the global RIB when received from a BGP peer
+
+- BGP performs the following route processing steps:
+
+    - **Step 1**: Store the route in the Adj-RIB-In in the original state and apply the inbound route policy, based on the neighbor on which the route was received
+
+    - **Step 2**: Update the Loc-RIB with the latest entry. The Adj-RIB-In is cleared to save memory
+
+    - **Step 3**: Pass a validity check to verify that the route is valid and that the next-hop address is resolvable in the RIB. If the route fails, the route remains in the Loc-RIB but is not processed further
+
+    - **Step 4**: Identify the BGP best path and pass only the best path and it's path attributes to step 5. (Best path selection process is covered later)
+
+    - **Step 5**: Install the best-path route into the RIB, process the outbound route policy, store the non-discarded routes in the Adj-RIB-Out table, and advertise to BGP peers
+
+- Below is shown the complete BGP route processing logic. It includes the receipt of a route from a BGP peer, and the BGP best-path algorithm
+
+- The command `show bgp <afi> <safi>` displays the content of the BGP database (Loc-RIB table) on the router
+
+- Every entry in the BGP Loc-RIB table contains at least one path but could contain multiple paths for the same network prefix
+
+- Below we can see the BGP table on R1 and R2, which contains locally generated routes and routes from R2
+
+```
+R1#sh bgp ipv4 uni
+BGP table version is 8, local router ID is 192.168.1.1
+Status codes: s suppressed, d damped, h history, * valid, > best, i - internal, 
+              r RIB-failure, S Stale, m multipath, b backup-path, f RT-Filter, 
+              x best-external, a additional-path, c RIB-compressed, 
+              t secondary path, 
+Origin codes: i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *    10.1.12.0/24     10.1.12.2                0             0 65200 i
+ *>                    0.0.0.0                  0         32768 i
+ *>   10.1.15.0/24     0.0.0.0                  0         32768 ?
+ *>   192.168.1.1/32   0.0.0.0                  0         32768 i
+ *>   192.168.2.2/32   10.1.12.2                0             0 65200 i
+ *>   192.168.3.3/32   10.1.13.3           130816         32768 i
+ *>   192.168.4.4/32   10.1.14.4                0         32768 i
+ *>   192.168.5.5/32   10.1.15.5                2         32768 ?
+```
+
+```
+R2#sh bgp ipv4 uni
+BGP table version is 9, local router ID is 192.168.2.2
+Status codes: s suppressed, d damped, h history, * valid, > best, i - internal, 
+              r RIB-failure, S Stale, m multipath, b backup-path, f RT-Filter, 
+              x best-external, a additional-path, c RIB-compressed, 
+              t secondary path, 
+Origin codes: i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>   10.1.12.0/24     0.0.0.0                  0         32768 i
+ *                     10.1.12.1                0             0 65100 i
+ *>   10.1.15.0/24     10.1.12.1                0             0 65100 ?
+ *>   192.168.1.1/32   10.1.12.1                0             0 65100 i
+ *>   192.168.2.2/32   0.0.0.0                  0         32768 i
+ *>   192.168.3.3/32   10.1.12.1           130816             0 65100 i
+ *>   192.168.4.4/32   10.1.12.1                0             0 65100 i
+ *>   192.168.5.5/32   10.1.12.1                2             0 65100 ?
+```
+
+- Notice that on R1 the next hop matches the next hop learned from the RIB, AS_Path is blank, and the Origin code is IGP (for routes learned from the `network` statement) or incomplete (redistributed)
+
+- The metric is carried over from R3 and R5's IGP routing protocols and is indicated as MED
+
+- R2 learns the routes strictly from eBGP and sees only MED and the origin codes
+
+![bgp-database-route-processing](./bgp-database-route-processing.png)
+
+- Below are explained the fields of output in the BGP table
+
+```
+Field                               Description
+
+Network                             A list of the prefixes installed in BGP. If multiple paths exist for the same prefix, only the first prefix is listed, and
+                                    other paths leave an empty space in the output. 
+                                    Valid paths are indicated by the *.
+                                    The paths selected as the best path is indicated by an ankle bracket (>)
+                                
+Next Hop                            A well-known mandatory BGP path attribute that defines the address for the next hop for that specific path
+
+Metric                              Multi-exit discriminator (MED), an optional non-transitive BGP path attribute used in the BGP best-path algorithm
+                                    for that specific path
+
+LocPrf                              Local preference is a well-known discretionary BGP path attribute used in the BGP best-path algorithm for that specific path
+
+Weight                              A locally significant Cisco-specific attribute used in the BGP best-path algorithm for that specific path
+
+Path and Origin                     AS_path, a well-known mandatory BGP path attribute used for loop prevention and in the BGP best-path algorithm for that
+                                    specific path
+                                    Origin, a well-known mandatory BGP path attribute used in the BGP best path algorithm. The value 'i' represents an IGP,
+                                    'e' is for EGP, and '?' is for a route that was redistributed into BGP.
+```
+
+- The command `show bgp <afi> <safi> <network-prefix>` displays all the paths for a specific prefix and the BGP path attributes for that prefix
+
+- Below are displayed the paths for the 10.1.12.0/24 prefix. The output includes the number of paths and which path is the best path
+
+```
+R1#sh bgp ipv4 uni 10.1.12.0
+BGP routing table entry for 10.1.12.0/24, version 2
+Paths: (2 available, best #2, table default)
+  Advertised to update-groups:
+     1         
+  Refresh Epoch 1
+  65200
+    10.1.12.2 from 10.1.12.2 (192.168.2.2)
+      Origin IGP, metric 0, localpref 100, valid, external
+      rx pathid: 0, tx pathid: 0
+  Refresh Epoch 1
+  Local
+    0.0.0.0 from 0.0.0.0 (192.168.1.1)
+      Origin IGP, metric 0, localpref 100, weight 32768, valid, sourced, local, best
+      rx pathid: 0, tx pathid: 0x0
+```
+
+- Below is explained the output from the example output and the corelation of each part of the output with the BGP attributes
+
+- Some of the BGP path attributes may change, depending on the BGP features used
+
+```
+Output                                  Description
+
+Paths (2 available, best #2)            Provides a count of BGP paths in the BGP Loc-RIB table and identifies the path selected as the BGP best path
+                                        All the paths and the BGP attributes are listed after this
+
+Advertised to update groups             Identifies whether the path was advertised to a BGP peer. BGP neighbors are consolidated into BGP update groups.
+                                        If a path is not advertised, 'Not advertised to any peer' is displayed
+
+65200 (1st path)                        This is the AS_Path for the path as it was received or whether the prefix
+Local (2nd path)                        was locally advertised
+
+10.1.12.2 from 10.1.12.2                The first entry lists the IP address of the next hop for the prefix. The from field lists the IP address of the
+(192.168.2.2)                           advertising router. (This field could change when an external path is learned from an iBGP peer). The number in
+                                        paranthesis is the BGP identifier (RID) for the node
+
+Origin IGP                              Origin is a BGP well-known mandatory attribute that states the mechanism for advertising this path. In this instance it
+                                        is an internal path
+
+metric 0                                Displays the optional non-transitive BGP attribute MED, also known as the BGP metric
+
+localpref 100                           Displays the well-known discretionary BGP attribute local preference
+
+valid                                   Displays the validity of this path
+
+External (1st path)                     Displays how the path was learned (internal, external or local)
+Local (2nd path)
+```
+
+- The command `show bgp <afi> <safi> detail` displays the entire BGP table with all the path attributes like those shown above
+
+```
+R1#show bgp ipv4 uni det
+BGP routing table entry for 10.1.12.0/24, version 2
+  Paths: (2 available, best #2, table default)
+  Advertised to update-groups:
+     1         
+  Refresh Epoch 1
+  65200
+    10.1.12.2 from 10.1.12.2 (192.168.2.2)
+      Origin IGP, metric 0, localpref 100, valid, external
+      rx pathid: 0, tx pathid: 0
+  Refresh Epoch 1
+  Local
+    0.0.0.0 from 0.0.0.0 (192.168.1.1)
+      Origin IGP, metric 0, localpref 100, weight 32768, valid, sourced, local, best
+      rx pathid: 0, tx pathid: 0x0
+BGP routing table entry for 10.1.15.0/24, version 3
+  Paths: (1 available, best #1, table default)
+  Advertised to update-groups:
+     1         
+  Refresh Epoch 1
+  Local
+    0.0.0.0 from 0.0.0.0 (192.168.1.1)
+      Origin incomplete, metric 0, localpref 100, weight 32768, valid, sourced, best
+      rx pathid: 0, tx pathid: 0x0
+BGP routing table entry for 192.168.1.1/32, version 4
+  Paths: (1 available, best #1, table default)
+  Advertised to update-groups:
+     1         
+  Refresh Epoch 1
+  Local
+    0.0.0.0 from 0.0.0.0 (192.168.1.1)
+      Origin IGP, metric 0, localpref 100, weight 32768, valid, sourced, local, best
+      rx pathid: 0, tx pathid: 0x0
+BGP routing table entry for 192.168.2.2/32, version 5
+  Paths: (1 available, best #1, table default)
+  Not advertised to any peer
+  Refresh Epoch 1
+  65200
+    10.1.12.2 from 10.1.12.2 (192.168.2.2)
+      Origin IGP, metric 0, localpref 100, valid, external, best
+      rx pathid: 0, tx pathid: 0x0
+BGP routing table entry for 192.168.3.3/32, version 6
+  Paths: (1 available, best #1, table default)
+  Advertised to update-groups:
+     1         
+  Refresh Epoch 1
+  Local
+    10.1.13.3 from 0.0.0.0 (192.168.1.1)
+      Origin IGP, metric 130816, localpref 100, weight 32768, valid, sourced, local, best
+      rx pathid: 0, tx pathid: 0x0
+BGP routing table entry for 192.168.4.4/32, version 7
+  Paths: (1 available, best #1, table default)
+  Advertised to update-groups:
+     1         
+  Refresh Epoch 1
+  Local
+    10.1.14.4 from 0.0.0.0 (192.168.1.1)
+      Origin IGP, metric 0, localpref 100, weight 32768, valid, sourced, local, best
+      rx pathid: 0, tx pathid: 0x0
+BGP routing table entry for 192.168.5.5/32, version 10
+  Paths: (1 available, best #1, table default)
+  Advertised to update-groups:
+     1         
+  Refresh Epoch 1
+  Local   
+    10.1.15.5 from 0.0.0.0 (192.168.1.1)
+      Origin incomplete, metric 2, localpref 100, weight 32768, valid, sourced, best
+      rx pathid: 0, tx pathid: 0x0
+```
+
+- The Adj-RIB-Out table is a unique table maintained for each BGP peer
+
+- It enables a network engineer to view routes advertised to a specific router
+
+- The command `show bgp <afi> <safi> neighbors <ip-address> advertised-routes` displays the content of the Adj-RIB-Out table for a specific neighbor
+
+- Below is shown the Adj-RIB-Out entries specific to each neighbor
+
+```
+R1#sh bgp ipv4 uni nei 10.1.12.2 advertised-routes 
+BGP table version is 10, local router ID is 192.168.1.1
+Status codes: s suppressed, d damped, h history, * valid, > best, i - internal, 
+              r RIB-failure, S Stale, m multipath, b backup-path, f RT-Filter, 
+              x best-external, a additional-path, c RIB-compressed, 
+              t secondary path, 
+Origin codes: i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>   10.1.12.0/24     0.0.0.0                  0         32768 i
+ *>   10.1.15.0/24     0.0.0.0                  0         32768 ?
+ *>   192.168.1.1/32   0.0.0.0                  0         32768 i
+ *>   192.168.3.3/32   10.1.13.3           130816         32768 i
+ *>   192.168.4.4/32   10.1.14.4                0         32768 i
+ *>   192.168.5.5/32   10.1.15.5                2         32768 ?
+
+Total number of prefixes 6 
+```
+
+- The next-hop address reflects the local router's BGP table and is changed as the route advertises to the peer
+
+```
+R2#sh bgp ipv4 uni nei 10.1.12.1 advertised-routes 
+BGP table version is 10, local router ID is 192.168.2.2
+Status codes: s suppressed, d damped, h history, * valid, > best, i - internal, 
+              r RIB-failure, S Stale, m multipath, b backup-path, f RT-Filter, 
+              x best-external, a additional-path, c RIB-compressed, 
+              t secondary path, 
+Origin codes: i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>   10.1.12.0/24     0.0.0.0                  0         32768 i
+ *>   192.168.2.2/32   0.0.0.0                  0         32768 i
+
+Total number of prefixes 2 
+```
+
+- The command `show bgp <afi> <safi> summary` command is also used to verify the exchange of routes between nodes
+
+```
+R1#sh bgp ipv4 uni summ
+BGP router identifier 192.168.1.1, local AS number 65100
+BGP table version is 10, main routing table version 10
+7 network entries using 1008 bytes of memory
+8 path entries using 672 bytes of memory
+5/5 BGP path/bestpath attribute entries using 800 bytes of memory
+1 BGP AS-PATH entries using 24 bytes of memory
+0 BGP route-map cache entries using 0 bytes of memory
+0 BGP filter-list cache entries using 0 bytes of memory
+BGP using 2504 total bytes of memory
+BGP activity 8/1 prefixes, 9/1 paths, scan interval 60 secs
+
+Neighbor        V           AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd
+10.1.12.2       4        65200      76      81       10    0    0 01:05:54        2
+```
+
+- You display the BGP routes in the global IP routing table by using the command `show ip route bgp`
+
+- Below are shown the BGP routes that have been installed into the routing table
+
+- The routes are from a eBGP session and have an AD of 20, and no metric is present
+
+```
+R1#sh ip ro bgp | b Gate
+Gateway of last resort is not set
+
+      192.168.2.0/32 is subnetted, 1 subnets
+B        192.168.2.2 [20/0] via 10.1.12.2, 01:07:58
+```
+
+### Understanding BGP Session Types and Behaviors
+
+- BGP sessions are always point-to-point between two routers and are categorized into two types:
+
+    - *Internal BGP (iBGP) session*: Sessions established with an iBGP router that are in the same AS or that participate in the same BGP confederation.
+    iBGP sessions are considered more secure and some of BGPs security measures are lowered compared to eBGP sessions. iBGP prefixes are assigned an administrative distance (AD) of 200 upon being installed in the router's RIB
+
+    - *External BGP (eBGP) session*: Sessions established with a BGP router that are in a different AS. eBGP prefixes are assigned an AD of 20 upon being installed into the router's RIB
+
+- There are other differences on how route advertisements operate with iBGP and eBGP sessions. These are explained shortly
+
+- AD is a rating of the trustworthiness of a routing information source. If a router learns about a route to a destination from more than one routing protocol, and they all have the same prefix length, AD is compared
+
+- The preference is given to the route with the lower AD
+
+#### iBGP
+
+
 
