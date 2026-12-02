@@ -1123,5 +1123,195 @@ B        192.168.2.2 [20/0] via 10.1.12.2, 01:07:58
 
 #### iBGP
 
+- The need for BGP within an AS typically occurs when multiple routing policies are needed or when transit connectivity is provided between autonomous systems
 
+- In the figure below, AS 65200 provides transit connectivity to AS 65100 and AS 65300. AS 65100 connects at R2, and AS 65300 connects at R4
+
+![as65200-transit-connectivity](./as65200-transit-connectivity.png)
+
+- R2 could form an iBGP session directly with R4, but R3 would not know where to forward traffic to reach AS 65100 or AS 65300 when traffic from either AS reaches R3, as shown below, because R3 would not have the appropriate route forwarding information for the networks in AS 65100 or AS 65300
+
+![ibgp-prefix-advertisement-behaviour](./ibgp-prefix-advertisement-behaviour.png)
+
+- You might assume that redistributing the BGP table into an IGP overcomes the problem, but this is not a viable solution for the following reasons:
+
+    - **Scalability**: The Internet has 940000+ routes IPv4 network prefixes, and continues to increase in size. IGPs cannot scale to that level of routes
+
+    - **Custom routing**: Link-state protocols and distance vector routing protocols use metric as the primary method for route selection. IGP protocols always use this pattern for path selection. BGP uses multiple steps to identify the best path and allows for BGP path attributes to manipulate a prefix's path. The path could be longer, which would normally be deemed suboptimal from an IGP's perspective
+
+    - **Path attributes**: All the BGP path attributes cannot be maintained within the IGP protocols. Only BGP is capable of maintaining the path attribute as the prefix is advertised from one edge of the AS to the other edge
+
+- Using the picture from above as reference, establishing iBGP sessions between all the same routers in a full mesh (R2, R3 and R4 in this case) allows for proper forwarding between AS 65100 and AS 65300
+
+- **NOTE**: Service providers provide transit connectivity. Enterprise organizations are consumers and should not provide transit connectivity between autonomous systems across the Internet
+
+- **NOTE**: Routing principles and designs have changed over the years. In early iBGP deployments where the AS was used as a transit AS, network prefixes could commonly be redistributed into the IGP. To ensure full connectivity in the transit AS, BGP would use synchronization. BGP synchronization is the process of verifying that the BGP route existed in the IGP before the route could be advertised to an eBGP peer. BGP synchronization is no longer a default and is not commonly used
+
+#### iBGP Full Mesh Requirement
+
+- Earlier we have seen the logic of using AS_Path as a loop-detection and prevention mechanism
+
+- AS_Path can be used for detecting loops for eBGP neighbors because the ASN is prepended when advertising to another AS
+
+- However, iBGP peers do not prepend their ASN to AS_Path because the route would fail the validity check and would not install into the IP routing table
+
+- No other method exists for detecting loops with iBGP sessions, and RFC 4271 prohibits the advertisement of a route received from an iBGP peer to another iBGP peer
+
+- RFC 4271 states that all BGP routers in a single AS must be fully meshed to provide a complete loop-free routing table and prevent traffic backholing
+
+- In the figure below, R1, R2 and R3 are all within AS 65100. R1 has an iBGP session with R2, and R2 has an iBGP session with R3
+
+- R1 advertises the 10.1.1.0/24 prefix to R2, which is processed and inserted into R2's BGP table. R2 does not advertise the 10.1.1.0/24 route to R3 because it received the route from an iBGP peer
+
+- To resolve this issue, R1 must form a multi-hop iBGP session to R3 so that R3 can receive the 10.1.1.0/24 route directly from R1
+
+- R1 connects to R3's 10.23.1.3 IP address, and R3 connects to R1's 10.12.1.1 IP address
+
+- R1 and R3 need a static route to the remote peering link, or R2 needs to advertise the 10.12.1.0/24 and 10.23.1.0/24 networks into bgp
+
+![ibgp-prefix-advertisement-behaviour2](./ibgp-prefix-advertisement-behaviour2.png)
+
+![ibgp-route-advert-cml-topology](./ibgp-route-advert-cml-topology.png)
+
+- The disadvantage is that when using BGP to advertise network prefixes, that the neighborship between R1 and R3 will not be up until BGP sessions between R1 and R2 and R1 and R3 converge and the networks are advertised.
+
+#### Peering Using Loopback Addresses
+
+- BGP sessions are sourced by the primary IP addresses of the outbound interface toward the BGP peer by default
+
+- Below, R1, R2 and R3 are a full mesh of iBGP sessions peered by transit links
+
+- In the event of a link failure on the 10.13.1.0/24 network, R3's BGP session with R1 times out and terminates
+
+- R3 loses connectivity to the 10.1.1.0/24 network, even though, R1 and R3 could communicate through R2 (through a multi-hop path)
+
+- The loss of connectivity occurs because iBGP does not advertise routes learned from another iBGP peer, as explained previously
+
+![link-failure-full-mesh-bgp-connectivity](./link-failure-full-mesh-bgp-connectivity.png)
+
+- You can use two solutions to overcome the link failure:
+
+    - Add a second link between each pair of routers (so that three links become six links) and establish two BGP sessions between each pair of routers
+
+    - Configure an IGP on the router's transit links, advertise loopback interfaces into the IGP, and then configure the BGP neighbors to establish a session to the remote router's loopback address
+
+- The second method is more efficient and is the preferable of the two methods
+
+- The loopback interface is virtual and always stays up
+
+- In the event of failure, the session stays intact, and the IGP finds another path to the loopback address, in essence turning a single-hop iBGP session into a multi-hop iBGP session
+
+- Below is ilustrated the concept of peering using loopback addresses after the 10.13.1.0/24 link fails
+
+- R1 and R3 still maintain BGP session connectivity, and routes learned from OSPF allow BGP communication traffic between the loopbacks using R2
+
+- Updating the BGP configuration to connect the session to the IP address of the remote router's loopback address is not enough
+
+- The source IP address of the BGP packets still reflects the IP address of the outbound interface
+
+- When a BGP packet is received, the router correlates the source IP address of the packet to the BGP neighbor table
+
+- If the BGP packet source does not match an entry in the neighbor table, the packet cannot be associated to a neighbor and is discarded
+
+![link-failure-ibgp-sessions-loopback](./link-failure-ibgp-sessions-loopback.png)
+
+- The source of the BGP packets can be set manually to an interface's primary IP address with the BGP session configuration command `neighbor <ip-address> update-source <interface-id>`
+
+- Below is demonstrated the configuration of R1 and R2 from the above topology to peer using the loopback interfaces
+
+- R1 has the default IPv4 address family enabled and R2 does not
+
+- R1:
+
+```
+conf t
+ router ospf 110
+  router-id 192.168.1.1
+  network 10.1.12.0 0.0.0.255 area 0
+  network 10.1.13.0 0.0.0.255 area 0
+  network 192.168.1.1 0.0.0.0 area 0
+
+ router bgp 65100
+  bgp router-id 192.168.1.1
+  bgp log-neighbor-changes
+  network 10.1.1.0 mask 255.255.255.0
+  neighbor 192.168.2.2 remote-as 65100
+  neighbor 192.168.2.2 update-source Loopback0
+  neighbor 192.168.3.3 remote-as 65100
+  neighbor 192.168.3.3 update-source Loopback0
+```
+
+- R2:
+
+```
+conf t
+ router ospf 110
+  router-id 192.168.2.2
+  network 10.1.12.2 0.0.0.0 area 0
+  network 10.1.23.2 0.0.0.0 area 0
+  network 192.168.2.2 0.0.0.0 area 0
+
+ router bgp 65100
+  bgp router-id 192.168.2.2
+  bgp log-neighbor-changes
+  no bgp default ipv4-unicast
+  neighbor 192.168.1.1 remote-as 65100
+  neighbor 192.168.1.1 update-source Loopback0
+  neighbor 192.168.3.3 remote-as 65100
+  neighbor 192.168.3.3 update-source Loopback0
+  !
+  address-family ipv4
+   neighbor 192.168.1.1 activate
+   neighbor 192.168.3.3 activate
+  exit-address-family
+```
+
+- R3:
+
+```
+conf t
+ router ospf 110
+  router-id 192.168.3.3
+  network 10.1.13.3 0.0.0.0 area 0
+  network 10.1.23.3 0.0.0.0 area 0
+  network 192.168.3.3 0.0.0.0 area 0
+
+ router bgp 65100
+  bgp router-id 192.168.3.3
+  bgp log-neighbor-changes
+  no bgp default ipv4-unicast
+  neighbor 192.168.1.1 remote-as 65100
+  neighbor 192.168.1.1 update-source Loopback0
+  neighbor 192.168.2.2 remote-as 65100
+  neighbor 192.168.2.2 update-source Loopback0
+  !
+  address-family ipv4
+   neighbor 192.168.1.1 activate
+   neighbor 192.168.2.2 activate
+  exit-address-family
+```
+
+- Below is shown R3's BGP table after peering all three routers using loopback interfaces
+
+- Notice that the next-hop IP address is R1's loopback address (192.168.1.1)
+
+- When R2 and R3 forward packet so the 10.1.1.0/24 network, a recursive lookup is performed to determine the outbound interface for the 192.168.1.1 IP address
+
+```
+R3#sh bgp ipv4 uni
+BGP table version is 2, local router ID is 192.168.3.3
+Status codes: s suppressed, d damped, h history, * valid, > best, i - internal, 
+              r RIB-failure, S Stale, m multipath, b backup-path, f RT-Filter, 
+              x best-external, a additional-path, c RIB-compressed, 
+              t secondary path, L long-lived-stale,
+Origin codes: i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>i  10.1.1.0/24      192.168.1.1              0    100      0 i
+```
+
+- Sourcing BGP sessions from loopback interfaces eliminates the need to recompute the BGP best-path algorithm if a peering link fails
+
+- It also provides automatic load balancing if there are multiple equal-cost paths through the IGP to the loopback address
 
