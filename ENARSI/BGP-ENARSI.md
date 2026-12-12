@@ -1315,3 +1315,711 @@ RPKI validation codes: V valid, I invalid, N Not found
 
 - It also provides automatic load balancing if there are multiple equal-cost paths through the IGP to the loopback address
 
+#### eBGP
+
+- eBGP peerings are the core component of BGP on the Internet
+
+- eBGP involves the exchange of network prefixes between autonomous systems
+
+- The following behaviours are different on eBGP sessions than on iBGP sessions:
+
+    - The time-to-live (TTL) on eBGP packets is set to 1. BGP packets drop in transit if a multi-hop BGP session is attempted. The TTL on iBGP packets is set to 255, which allows for multi-hop sessions
+
+    - The advertising router modified the BGP next hop to the IP address sourcing the BGP connection
+
+    - The advertising router prepends it's ASN to the existing AS_Path
+
+    - The receiving router verifies that the AS_Path does not contain an ASN that matches the local routers. BGP discards the NLRI if it fails the AS_Path loop prevention check
+
+- The configurations for eBGP and iBGP sessions are fundamentally the same concept that the ASN in the `remote-as` statement is different from the ASN defined in the BGP process
+
+- Below we can see the eBGP and iBGP sessions that would be needed between the routers to allow connectivity between AS 65100 and AS 65300
+
+- Notice that the AS 65200 R2 establishes an iBGP session with R4 to overcome the loop-prevention behaviour of iBGP learned routes
+
+![ebgp-and-ibgp-sessions](./ebgp-and-ibgp-sessions.png)
+
+- An eBGP learned path always has at least one ASN in the AS_Path
+
+- If multiple ASs are listed in the AS_Path, the most recent AS is always prepended (the furthest to the left)
+
+- The BGP attributes for all paths to a specific network prefix can be shown with the command `show bgp ipv4 unicast <network>`
+
+#### eBGP and iBGP Topologies
+
+- Combining eBGP and iBGP sessions can cause confusion in terminology and concepts
+
+- Below is provided a reference topology for clarification of eBGP and iBGP concepts
+
+- R1 and R2 form an eBGP session, R3 and R4 form an eBGP session as well, and R2 and R3 form an iBGP session
+
+- R2 and R3 are iBGP peers and follow the rules of iBGP advertisement, even if the routes are learned from an eBGP peer
+
+- As an eBGP prefix is advertised to an iBGP neighbor, issues may arise with the route passing the validity check and next-hop reachability check, preventing advertisements to other BGP peers
+
+- The most common issue involves the failure of the next-hop accessibility check
+
+- iBGP peers do not modify the next-hop address if the route has a next-hop address other than 0.0.0.0
+
+- The next-hop address must be resolvable in the RIB in order for it to be valid and advertised to other BGP peers
+
+- To demonstrate this concept, R1 and R4 have advertised their loopback interfaces into BGP: 192.168.1.1/32 and 192.168.4.4/32 respectively
+
+- Below we can see the BGP table for all four routers. Notice that the BGP best-path si=ymbol is missing for the 192.168.4.4/32 prefix on R2 and for the 192.168.1.1/32 prefix on R3
+
+![ebgp-and-ibgp-topology](./ebgp-and-ibgp-topology.png)
+
+- R1's BGP table is missing the 192.168.4.4/32 route because the route did not pass R2's next-hop accessibility check, preventing the execution of the BGP best-path algorithm
+
+- R4 advertises the route to R3 with the next-hop address 10.34.1.4, and R3 advertised the route to R2 with the next-hop address 10.34.1.4
+
+- R2 does not have a route for the 10.34.1.4 IP address and deems the next hop inaccessible
+
+- The same logic applies to R1's 192.168.1.1/32 route when advertised towards R4
+
+![ebgp-ibgp-cml-topology](./ebgp-ibgp-cml-topology.png)
+
+- Below are shown the BGP attributes on R3 for the 192.168.1.1/32 route
+
+```
+R3#sh bgp ipv4 unicast 192.168.1.1
+BGP routing table entry for 192.168.1.1/32, version 0
+Paths: (1 available, no best path)
+  Not advertised to any peer
+  Refresh Epoch 1
+  65100
+    10.1.12.1 (inaccessible) from 10.1.23.2 (192.168.2.2)
+      Origin IGP, metric 0, localpref 100, valid, internal
+      rx pathid: 0, tx pathid: 0
+      Updated on Dec 4 2026 12:18:35 UTC
+```
+
+- Notice that the route is not advertised to any peers as the next-hop is inaccessible
+
+- To correct this issue, the peering links 10.1.12.0/24 and 10.1.34.0/24 need to be both in R2's and R3's routing table, using either of these techniques:
+
+    - IGP advertisement (Remember to use the passive interface to prevent an accidental adjacency from forming. Most IGPs do not provide the filtering capability provided by BGP)
+
+    - Advertisement of the networks into BGP
+
+- Both techniques allow the routes to pass the next-hop accessibility check
+
+- Below is shown the topology with both transit links advertised into BGP. Notice that this time, all four routes are valid, with a BGP best path selected
+
+![ebgp-ibgp-topology-after-links-advertisement-bgp](./ebgp-ibgp-topology-after-links-advertisement-bgp.png)
+
+- R3 after network advertisement:
+
+```
+R3#sh bgp ipv4 uni
+BGP table version is 7, local router ID is 192.168.3.3
+Status codes: s suppressed, d damped, h history, * valid, > best, i - internal, 
+              r RIB-failure, S Stale, m multipath, b backup-path, f RT-Filter, 
+              x best-external, a additional-path, c RIB-compressed, 
+              t secondary path, L long-lived-stale,
+Origin codes: i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>i  10.1.12.0/24     10.1.23.2                0    100      0 i
+ *>   10.1.34.0/24     0.0.0.0                  0         32768 i
+ *>i  192.168.1.1/32   10.1.12.1                0    100      0 65100 i
+ *>   192.168.4.4/32   10.1.34.4                0             0 65400 i
+
+ R3#sh bgp ipv4 uni 192.168.1.1
+BGP routing table entry for 192.168.1.1/32, version 6
+Paths: (1 available, best #1, table default)
+  Advertised to update-groups:
+     2         
+  Refresh Epoch 3
+  65100
+    10.1.12.1 from 10.1.23.2 (192.168.2.2)
+      Origin IGP, metric 0, localpref 100, valid, internal, best
+      rx pathid: 0, tx pathid: 0x0
+      Updated on Dec 4 2026 12:48:39 UTC
+```
+
+- R2 after network advertisement:
+
+```
+R2(config-router-af)#do sh bgp ipv4 uni
+BGP table version is 5, local router ID is 192.168.2.2
+Status codes: s suppressed, d damped, h history, * valid, > best, i - internal, 
+              r RIB-failure, S Stale, m multipath, b backup-path, f RT-Filter, 
+              x best-external, a additional-path, c RIB-compressed, 
+              t secondary path, L long-lived-stale,
+Origin codes: i - IGP, e - EGP, ? - incomplete
+RPKI validation codes: V valid, I invalid, N Not found
+
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>   10.1.12.0/24     0.0.0.0                  0         32768 i
+ *>i  10.1.34.0/24     10.1.23.3                0    100      0 i
+ *>   192.168.1.1/32   10.1.12.1                0             0 65100 i
+ *>i  192.168.4.4/32   10.1.34.4                0    100      0 65400 i
+
+ R2(config-router-af)#do sh bgp ipv4 uni 192.168.4.4
+BGP routing table entry for 192.168.4.4/32, version 5
+Paths: (1 available, best #1, table default)
+  Advertised to update-groups:
+     5         
+  Refresh Epoch 6
+  65400
+    10.1.34.4 from 10.1.23.3 (192.168.3.3)
+      Origin IGP, metric 0, localpref 100, valid, internal, best
+      rx pathid: 0, tx pathid: 0x0
+      Updated on Dec 4 2026 12:48:40 UTC
+```
+
+Configuration:
+
+```
+R1#sh run | s router bgp
+router bgp 65100
+ bgp router-id 192.168.1.1
+ bgp log-neighbor-changes
+ network 192.168.1.1 mask 255.255.255.255
+ neighbor 10.1.12.2 remote-as 65200
+
+R2(config-router-af)#do sh run | s router bgp
+router bgp 65200
+ bgp router-id 192.168.2.2
+ bgp log-neighbor-changes
+ no bgp default ipv4-unicast
+ neighbor 10.1.12.1 remote-as 65100
+ neighbor 10.1.23.3 remote-as 65200
+ !
+ address-family ipv4
+  network 10.1.12.0 mask 255.255.255.0
+  neighbor 10.1.12.1 activate
+  neighbor 10.1.23.3 activate
+ exit-address-family
+
+R3#sh run | s router bgp
+router bgp 65200
+ bgp router-id 192.168.3.3
+ bgp log-neighbor-changes
+ no bgp default ipv4-unicast
+ neighbor 10.1.23.2 remote-as 65200
+ neighbor 10.1.34.4 remote-as 65400
+ !
+ address-family ipv4
+  network 10.1.34.0 mask 255.255.255.0
+  neighbor 10.1.23.2 activate
+  neighbor 10.1.34.4 activate
+ exit-address-family
+
+R4#sh run | s router bgp
+router bgp 65400
+ bgp router-id 192.168.4.4
+ bgp log-neighbor-changes
+ no bgp default ipv4-unicast
+ neighbor 10.1.34.3 remote-as 65200
+ !
+ address-family ipv4
+  network 192.168.4.4 mask 255.255.255.255
+  neighbor 10.1.34.3 activate
+ exit-address-family
+```
+
+#### Next-Hop Manipulation
+
+- Imagine that a service provider network has 500 routers, and every router has 200 eBGP peering links
+
+- To ensure that the next-hop is reachable to the iBGP peers, the provider needs the advertisement of 100.000 peering networks in BGP or an IGP consuming router resources
+
+- Another technique to ensure that the next-hop address check passes without advertising peering networks into a routing protocol involves the modification of the next-hop address
+
+- The next-hop IP address can be modified in inbound or outbound neighbor routing policies
+
+- Managing next-hop IP addresses in a routing policy can be a complicated task
+
+- You can use the `next-hop-self` feature to modify the next-hop address in the NLRI for external BGP prefixes in the IP address sourcing the BGP session
+
+- The command `neighbor <ip-address> next-hop-self [all]` is used for each neighbor under the address family configuration
+
+- The `next-hop-self` feature does not modify the next hop address for iBGP prefixes by default
+
+- IOS-XE nodes can append the optional `all` keyword, which modifies the next-hop address on iBGP prefixes too
+
+- Below we can see the configuration for R2 and R3 so that eBGP peer links do not need to be advertised into BGP
+
+- R2:
+
+```
+conf t
+ router bgp 65200
+  address-family ipv4
+   no network 10.1.12.0 mask 255.255.255.0
+   neighbor 10.1.23.3 next-hop-self
+```
+
+R2 config (with ipv4-unicast AF enabled by default):
+
+```
+conf t
+ router bgp 65200
+  no network 10.1.12.0 mask 255.255.255.0
+  neighbor 10.1.23.3 next-hop-self
+```
+
+- R3:
+
+```
+conf t
+ router bgp 65200
+  address-family ipv4
+   no network 10.1.34.0 mask 255.255.255.0
+   neighbor 10.1.23.2 next-hop-self
+```
+
+- Below is shown the topology and the BGP table for all four routers
+
+- R1 advertises the 192.168.1.1/32 to R2 which installs the 192.168.1.1/32 route with a next hop of the peering link (10.1.12.1). R2 advertises the eBGP route to R3 with a next-hop-self, which is the IP address R3 established with R2 (10.1.23.2). R3 now shows the route with a next-hop 10.1.23.2 and advertises the route to R4
+
+- R4 installs the route with a next-hop of the peering address because it is an eBGP learned route
+
+- The same process occurs for the 192.168.4.4/32 route as it is advertised towards AS 65100
+
+![ibgp-ebgp-advertisement-with-next-hop-self](./ibgp-ebgp-advertisement-with-next-hop-self.png)
+
+#### Next-Hop Manipulation Using Route Maps
+
+- With BGP you can assign route maps `in` or `out` of a neighbor
+
+- You can also set/override the next hop advertised by the peer using route maps
+
+- Example on R2 and R3:
+
+- R2:
+
+```
+conf t
+ ip prefix-list MATCH-BGP seq 5 permit 192.168.1.1/32
+ !
+ route-map SET-NEXT-HOP permit 10 
+  match ip address prefix-list MATCH-BGP
+  set ip next-hop peer-address
+
+ router bgp 65200
+  address-family ipv4
+   neighbor 10.1.23.3 route-map SET-NEXT-HOP out
+```
+
+- R3:
+
+```
+conf t
+ ip prefix-list MATCH-BGP seq 5 permit 192.168.4.4/32
+ !
+ route-map SET-NEXT-HOP permit 10 
+  match ip address prefix-list MATCH-BGP
+  set ip next-hop peer-address
+ !
+ router bgp 65200
+  address-family ipv4
+   neighbor 10.1.23.2 route-map SET-NEXT-HOP out
+```
+
+#### iBGP Scalability Enhancements
+
+- The inability of BGP to advertise a route learned from one iBGP peer to another iBGP peer can lead to scalability issues within an AS
+
+- The formula n(n - 1)/2 provides the number of sessions required, where n represents the number of routers
+
+- A full mesh topology of 5 routers requires 10 sessions, and a topology of 10 routers requires 45 sessions
+
+- iBGP scalability becomes an issue for large networks
+
+#### Route Reflectors
+
+- RFC 1966 introduces the idea that an iBGP peering can be configured so that it reflects routes to another iBGP peer
+
+- The router that is reflecting routes is known as a *route reflector* (RR) and the router that is receiving reflected routes is a *route reflector client*
+
+- Route reflectors and route reflection involves three basic rules:
+
+    - **Rule 1**: If an RR receives an NLRI from a non-RR client, the RR advertises the NLRI to an RR client. It does not advertise the NLRI to a non-RR client
+
+    - **Rule 2**: If an RR receives an NLRI from a RR client, it advertises the NLRI to RR clients and non-RR clients
+
+    - **Rule 3**: If an RR receives a route from an eBGP peer, it advertises the route to RR clients and non-RR clients
+
+- Below we can see the route reflector rules
+
+![bgp-route-reflector-rules](./bgp-route-reflector-rules.png)
+
+#### Route Reflector Configuration
+
+- Only route reflectors are aware of the change in behaviour because no additional BGP configuration is performed on route reflector clients
+
+- BGP route reflection is specific to each address family. The command `neighbor <ip-address> route-reflector-client` is used under the neighbor address family configuration
+
+- Below is shown a simple iBGP topology to demonstrate the configuration of a route reflector and the route reflector clients
+
+- R1 is a route reflector client to R2, and R4 is a route reflector client to R3
+
+- R2 and R3 have normal iBGP peering
+
+![bgp-route-reflectors-topology](./bgp-route-reflectors-topology.png)
+
+- Below is shown the relevant BGP configuration for R1, R2, R3 and R4
+
+- R1 and R2 are configured with the default IPv4 address family enabled, and R3 and R4 have the default IPv4 address family disabled
+
+- Notice that the route reflector clients are configured only on R2 and R3
+
+- R1 explicitly advertises the 10.1.1.0/24 route with a `network` statement
+
+![ibgp-route-reflectors-cml-topology](./ibgp-route-reflectors-cml-topology.png)
+
+- R1 and R2 - default ipv4 address family enabled:
+
+```
+R1(config-router)#do sh run | s router bgp
+router bgp 65100
+ bgp router-id 1.1.1.1
+ bgp log-neighbor-changes
+ network 10.1.1.0 mask 255.255.255.0
+ redistribute connected
+ neighbor 10.1.12.2 remote-as 65100
+```
+
+```
+R2(config-router)#do sh run | s router bgp
+router bgp 65100
+ bgp router-id 2.2.2.2
+ bgp log-neighbor-changes
+ redistribute connected
+ neighbor 10.1.12.1 remote-as 65100
+ neighbor 10.1.12.1 route-reflector-client
+ neighbor 10.1.23.3 remote-as 65100
+```
+
+- R3 and R4 - default ipv4 address family disabled:
+
+```
+R3(config-router-af)#do sh run | s router bgp
+router bgp 65100
+ bgp router-id 3.3.3.3
+ bgp log-neighbor-changes
+ no bgp default ipv4-unicast
+ neighbor 10.1.23.2 remote-as 65100
+ neighbor 10.1.34.4 remote-as 65100
+ !
+ address-family ipv4
+  redistribute connected
+  neighbor 10.1.23.2 activate
+  neighbor 10.1.34.4 activate
+  neighbor 10.1.34.4 route-reflector-client
+ exit-address-family
+```
+
+```
+R4(config-router-af)#do sh run | s router bgp
+router bgp 65100
+ bgp router-id 4.4.4.4
+ bgp log-neighbor-changes
+ no bgp default ipv4-unicast
+ neighbor 10.1.34.3 remote-as 65100
+ !
+ address-family ipv4
+  network 10.4.4.0 mask 255.255.255.0
+  neighbor 10.1.34.3 activate
+ exit-address-family
+```
+
+- Below is shown the topology with the route reflector and route reflector client roles to demonstrate the rules of a route reflector in action
+
+- R1 advertises the 10.1.1.0/24 route to R2 as a nornal iBGP advertisement
+
+- R2 receives and advertises the 10.1.1.0/24 route using the route reflector rule 2 as just explained (a non-route reflector client)
+
+- R3 receives and advertises the 10.1.1.0/24 route using the route reflector rule 1 as explained to R4 (a route reflector client)
+
+![route-reflector-rules-in-topology](./route-reflector-rules-in-topology.png)
+
+- Below is shown the BGP table on all routers for the 10.1.1.0/24 prefix
+
+- Notice that the next hop IP address changes upon the route's reinstalation into R2's BGP table, but it remains the same on R2, R3 and R4
+
+```
+R1#sh bgp ipv4 uni | i Network|10.1.1.0
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>   10.1.1.0/24      0.0.0.0                  0         32768 i
+-------
+R2#sh bgp ipv4 uni | i Network|10.1.1.0
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>i  10.1.1.0/24      10.1.12.1                0    100      0 i
+-------
+R3#sh bgp ipv4 uni | i Network|10.1.1.0
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>i  10.1.1.0/24      10.1.12.1                0    100      0 i
+-------
+R4#sh bgp ipv4 uni | i Network|10.1.1.0
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>i  10.1.1.0/24      10.1.12.1                0    100      0 i
+```
+
+- Notice the i imediately after the best-path indicator (>) on R2, R3 and R4. This indicates that the prefix is learned through iBGP
+
+#### Loop Prevention in Route Reflectors
+
+- Removing the full mesh requirement in an iBGP topology introduces the potential for routing loops
+
+- When RFC 1966 was drafted, two other BGP route reflector-specific attributes were added to prevent loops:
+
+    - **Originator**: This optional non-transitive BGP attribute is created by the first route reflector and sets the value to the RID of the router that injected/advertised the prefix into the AS. If Originator is already populated on a route, it should not be overwritten. If a router receives a route with it's RID in the Originator attribute, the route is discarded
+
+    - **Cluster List**: This non-transitive BGP attribute is updated by the route reflector. This attribute is appended (not overwritten) by the route reflector with it's cluster ID. By default this is the BGP identifier. If a route reflector receives a route with it's Cluster ID in the Cluster List attribute, the route is discarded
+
+- Below are shown all the BGP path attributes for the 10.1.1.0/24 route on R4. Notice that the Originator and Cluster List attributes are populated appropriately for the prefix
+
+```
+R4(config-router)#do sh bgp ipv4 uni 10.1.1.0/24
+BGP routing table entry for 10.1.1.0/24, version 10
+Paths: (1 available, best #1, table default)
+  Not advertised to any peer
+  Refresh Epoch 1
+  Local
+    10.1.12.1 from 10.1.34.3 (192.168.3.3)
+      Origin IGP, metric 0, localpref 100, valid, internal, best
+      Originator: 192.168.1.1, Cluster list: 192.168.3.3, 192.168.2.2
+      rx pathid: 0, tx pathid: 0x0
+```
+
+```
+R1(config-router)#do sh bgp ipv4 uni 10.4.4.0/24
+BGP routing table entry for 10.4.4.0/24, version 34
+Paths: (1 available, best #1, table default)
+  Not advertised to any peer
+  Refresh Epoch 1
+  Local
+    10.1.34.4 from 10.1.12.2 (192.168.2.2)
+      Origin IGP, metric 0, localpref 100, valid, internal, best
+      Originator: 192.168.4.4, Cluster list: 192.168.2.2, 192.168.3.3
+      rx pathid: 0, tx pathid: 0x0
+```
+
+#### Confederations
+
+- RFC 3065 introduced the concept of BGP confederations as an alternative solution to the iBGP full mesh scalability issues shown earlier
+
+- A confederation consists of sub-ASs known as member ASs that combine into a larger AS known as AS confederation
+
+- Member ASs normally use ASNs from the private ASN range (64512-65534)
+
+- eBGP peers from the confederation have no knowledge that they are peering with a confederation, and they reference the confederation identifier in their configuration
+
+- Below we can see a BGP confederation with a confederation identifier AS 200
+
+- The member ASs are AS 65100 and AS 65200
+
+- R3 provides route reflection in member AS 65100
+
+- Follow these steps to configure a BGP confederation:
+
+    - **Step 1**: Initialize the BGP process with the global command `router bgp <member-asn>`
+
+    - **Step 2**: Identify the BGP confederations with the command `bgp confederation identifier <as-number>`
+
+    - **Step 3**: On routers that directly peer with another member AS, identify the peering member AS with `bgp confederation peers <member-asn>`
+
+    - **Step 4**: Configure BGP confederation members as normal and then following the normal BGP configuration guidelines for the remaining configuration
+
+![bgp-confederations-cml-topology](./bgp-confederations-cml-topology.png)
+
+- Configuration:
+
+```
+R1#sh run | s router bgp
+router bgp 100
+ bgp router-id 1.1.1.1
+ bgp log-neighbor-changes
+ network 1.1.1.1 mask 255.255.255.255
+ neighbor 10.1.12.2 remote-as 200
+--------
+R2(config-router-af)#do sh run | s router bgp
+router bgp 65100
+ bgp log-neighbor-changes
+ bgp confederation identifier 200
+ bgp confederation peers 65200 
+ no bgp default ipv4-unicast
+ neighbor 10.1.12.1 remote-as 100
+ neighbor 10.1.23.3 remote-as 65100
+ neighbor 10.1.25.5 remote-as 65200
+ !
+ address-family ipv4
+  network 2.2.2.2 mask 255.255.255.255
+  neighbor 10.1.12.1 activate
+  neighbor 10.1.23.3 activate
+  neighbor 10.1.25.5 activate
+ exit-address-family
+--------
+R3#sh run | s router bgp
+router bgp 65100
+ bgp log-neighbor-changes
+ bgp confederation identifier 200
+ no bgp default ipv4-unicast
+ neighbor 10.1.23.2 remote-as 65100
+ neighbor 10.1.34.4 remote-as 65100
+ !
+ address-family ipv4
+  network 3.3.3.3 mask 255.255.255.255
+  neighbor 10.1.23.2 activate
+  neighbor 10.1.23.2 route-reflector-client
+  neighbor 10.1.34.4 activate
+  neighbor 10.1.34.4 route-reflector-client
+ exit-address-family
+--------
+R4#sh run | s router bgp
+router bgp 65100
+ bgp router-id 4.4.4.4
+ bgp log-neighbor-changes
+ bgp confederation identifier 200
+ bgp confederation peers 65200 
+ no bgp default ipv4-unicast
+ neighbor 10.1.34.3 remote-as 65100
+ neighbor 10.1.46.6 remote-as 65200
+ !
+ address-family ipv4
+  network 4.4.4.4 mask 255.255.255.255
+  neighbor 10.1.34.3 activate
+  neighbor 10.1.46.6 activate
+ exit-address-family
+--------
+R5#sh run | s router bgp
+router bgp 65200
+ bgp log-neighbor-changes
+ bgp confederation identifier 200
+ bgp confederation peers 65100 
+ no bgp default ipv4-unicast
+ neighbor 10.1.25.2 remote-as 65100
+ neighbor 10.1.56.6 remote-as 65200
+ !
+ address-family ipv4
+  network 5.5.5.5 mask 255.255.255.255
+  neighbor 10.1.25.2 activate
+  neighbor 10.1.56.6 activate
+ exit-address-family
+--------
+R6#sh run | s router bgp
+router bgp 65200
+ bgp log-neighbor-changes
+ bgp confederation identifier 200
+ bgp confederation peers 65100 
+ no bgp default ipv4-unicast
+ neighbor 10.1.46.4 remote-as 65100
+ neighbor 10.1.56.5 remote-as 65200
+ neighbor 10.1.67.7 remote-as 300
+ !
+ address-family ipv4
+  network 6.6.6.6 mask 255.255.255.255
+  neighbor 10.1.46.4 activate
+  neighbor 10.1.56.5 activate
+  neighbor 10.1.67.7 activate
+ exit-address-family
+---------
+R7#sh run | s router bgp
+router bgp 300
+ bgp router-id 7.7.7.7
+ bgp log-neighbor-changes
+ network 7.7.7.7 mask 255.255.255.255
+ neighbor 10.1.67.6 remote-as 200
+```
+
+- Confederations share behaviours from both iBGP sessions and eBGP sessions but have the following differences:
+
+    - The AS_Path attribute contains a subfield called AS_CONFED_SEQUENCE. AS_CONFED_SEQUENCE is displayed in parantheses before any external ASNs in AS_Path. As the route passes from member AS to member AS, AS_CONFED_SEQUENCE is appened to contain the member AS ASNs. The AS_CONFED_SEQUENCE attibute is used to prevent loops but is not used (counted) when chosing the shortest AS_Path
+
+    - Route reflectors can be used within the member AS as in normal iBGP peerings
+
+    - The BGP MED attribute is transitive to all other member ASs but do not leave the confederation
+
+    - The LOCAL_PREF attribute is transitive to all other member ASs but does not leave the confederation
+
+    - The next-hop address for external confederation routes does not change as the the route is exchanged between member ASs
+
+    - AS_CONFED_SEQUENCE is removed from AS_Path when the route is advertised outside the confederation
+
+- Below is shown R1's BGP table, which displays all the routes advertised in this topology
+
+- Notice that R2 removed the member AS ASNs from the route as it is advertised externally
+
+- AS 100 is not aware that AS 200 is a confederation
+
+- (Here all the connected networks on all the routers are redistributed into BGP)
+
+```
+R1(config-router)#do sh bgp ipv4 uni | b Net
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>   1.1.1.1/32       0.0.0.0                  0         32768 i
+ *>   2.2.2.2/32       10.1.12.2                0             0 200 i
+ *>   3.3.3.3/32       10.1.12.2                              0 200 i
+ *>   4.4.4.4/32       10.1.12.2                              0 200 i
+ *>   5.5.5.5/32       10.1.12.2                              0 200 i
+ *>   6.6.6.6/32       10.1.12.2                              0 200 i
+ *>   7.7.7.7/32       10.1.12.2                              0 200 300 i
+ *    10.1.12.0/24     10.1.12.2                0             0 200 ?
+ *>                    0.0.0.0                  0         32768 ?
+ *>   10.1.23.0/24     10.1.12.2                0             0 200 ?
+ *>   10.1.25.0/24     10.1.12.2                0             0 200 ?
+ *>   10.1.34.0/24     10.1.12.2                              0 200 ?
+ *>   10.1.46.0/24     10.1.12.2                              0 200 ?
+ *>   10.1.56.0/24     10.1.12.2                              0 200 ?
+ *>   10.1.67.0/24     10.1.12.2                              0 200 ?
+```
+
+- Below is shown R2's BGP table, which participates in the member AS 65100
+
+- Notice that the next-hop IP address is not modified for the 7.7.7.7/32 prefix that was advertised by R7, even though it passes a different member AS. AS_CONFED_SEQUENCE is listed in parantheses to indicate that it passes through sub AS 65200 in the AS 200 confederation
+
+```
+R2(config-router-af)#do sh bgp ipv4 uni | b Net
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>   1.1.1.1/32       10.1.12.1                0             0 100 i
+ *>   2.2.2.2/32       0.0.0.0                  0         32768 i
+ *>i  3.3.3.3/32       10.1.23.3                0    100      0 i
+ *>i  4.4.4.4/32       10.1.34.4                0    100      0 i
+ *>   5.5.5.5/32       10.1.25.5                0    100      0 (65200) i
+ * i  6.6.6.6/32       10.1.46.6                0    100      0 (65200) i
+ *>                    10.1.56.6                0    100      0 (65200) i
+ *>i  7.7.7.7/32       10.1.67.7                0    100      0 (65200) 300 i
+ *                     10.1.56.6                0    100      0 (65200) 300 i
+ *>   10.1.12.0/24     0.0.0.0                  0         32768 ?
+ *                     10.1.12.1                0             0 100 ?
+ * i  10.1.23.0/24     10.1.23.3                0    100      0 ?
+ *>                    0.0.0.0                  0         32768 ?
+ *    10.1.25.0/24     10.1.25.5                0    100      0 (65200) ?
+ *>                    0.0.0.0                  0         32768 ?
+ r>i  10.1.34.0/24     10.1.23.3                0    100      0 ?
+ r    10.1.46.0/24     10.1.56.6                0    100      0 (65200) ?
+ r>i                   10.1.34.4                0    100      0 ?
+ r>   10.1.56.0/24     10.1.25.5                0    100      0 (65200) ?
+ * i  10.1.67.0/24     10.1.46.6                0    100      0 (65200) ?
+ *>                    10.1.56.6                0    100      0 (65200) ?
+```
+
+- Below is shown the full path information from the perspective of R4 for the 7.7.7.7/32 route that was advertised from R7
+
+- Notice that the path information includes the attribute confed-internal or confed-external, based on whether the route was received within the same AS or a different one
+
+```
+R4#sh bgp ipv4 uni 7.7.7.7/32
+BGP routing table entry for 7.7.7.7/32, version 45
+Paths: (2 available, best #1, table default)
+  Advertised to update-groups:
+     3         
+  Refresh Epoch 1
+  (65200) 300
+    10.1.67.7 from 10.1.34.3 (3.3.3.3)
+      Origin IGP, metric 0, localpref 100, valid, confed-internal, best
+      Originator: 2.2.2.2, Cluster list: 3.3.3.3
+      rx pathid: 0, tx pathid: 0x0
+      Updated on Dec 12 2026 19:40:48 UTC
+  Refresh Epoch 1
+  (65200) 300
+    10.1.67.7 from 10.1.46.6 (6.6.6.6)
+      Origin IGP, metric 0, localpref 100, valid, confed-external
+      rx pathid: 0, tx pathid: 0
+      Updated on Dec 12 2026 19:40:26 UTC
+```
