@@ -2023,3 +2023,685 @@ Paths: (2 available, best #1, table default)
       rx pathid: 0, tx pathid: 0
       Updated on Dec 12 2026 19:40:26 UTC
 ```
+
+### Multiprotocol BGP for IPv6
+
+- Multiprotocol BGP (MP-BGP) enables BGP to carry NLRI for multiple protocols, such as IPv4, IPv6, and Multiprotocol Label Switching (MPLS) Layer 3 Virtual Private Network (L3VPN)
+
+- RFC 4760 defines the following new features
+
+    - New address family identifier (AFI) model
+
+    - New BGPv4 optional and non-transitive attributes:
+
+        - Multiprotocol reachable NLRI: Describes IPv6 route information
+
+        - Multiprotocol unreachable NLRI: Withdrawns the IPv6 route from service
+
+- These attributes are optional and non-transitive, so if an older router does not understand the attributes, the information can just be ignored
+
+- All the same underlying IPv4 path vector routing protocol features and rules also apply to MP-BGP for IPv6
+
+- MP-BGP for IPv6 continues to use the same well-known TCP port 179 for session peering that BGP uses for IPv4
+
+- During the initial open message negotiation, the BGP peer routers exchange capabilities
+
+- MP-BGP extension include an AFI that describes the supported protocols, along with SAFI attribute fields that describe whether the prefix applies to the unicast or multicast routing table:
+
+    - **IPv4 Unicast**: AFI:1, SAFI:1
+
+    - **IPv6 Unicast**: AFI:2, SAFI:1
+
+- Below is a simple topology with three different ASs and R2 forming an eBGP session with R1 and R3
+
+- The link-local addresses have been configured from the defined link-local range FE80::/10
+
+- All of R1's links are configured to FE80::1, all of R2's links are set to FE80::2, and all R3's links are configured to FE80::3
+
+![ipv6-bgp-sample-topology](./ipv6-bgp-sample-topology.png)
+
+- All the BGP configuration rules demonstrated earlier apply with IPv6, except that the IPv6 address family must be initialized, and the neighbor is activated
+
+- Routers with only IPv6 addressing must statically define the BGP RID to allow sessions to form
+
+- The protocol used to establish the BGP session is independent of the AFI/SAFI route advertisements
+
+- The TCP session used by BGP is a Layer 4 protocol, and it can use either IPv4 or IPv6 address to form an adjaacency and exchange routes
+
+- Unique local unicast addressing is the recommended method for BGP peering to avoid operational complexity
+
+- BGP peering using the link-local address may introduce risk if the address is not manually assigned to an interface
+
+- A hardware failure or cable move would change the MAC address, resulting in a new link-local address
+
+- This would cause the session to fail because the stateless address autoconfiguration would generate a new ip address
+
+- Below we can see the IPv6 BGP configuration for R1, R2 and R3
+
+- The peering uses global unicast addressing to establish the session
+
+- The BGP RID has been set to the IPv4 loopback address format 
+
+- R1 advertises all it's networks through redistribution, and R2 and R3 use the `network` statement to advertise all their connected networks
+
+```
+R1#sh run | s router bgp
+router bgp 65100
+ bgp router-id 192.168.1.1
+ bgp log-neighbor-changes
+ neighbor 2001:DB8:0:12::2 remote-as 65200
+ !
+ address-family ipv6
+  redistribute connected
+  neighbor 2001:DB8:0:12::2 activate
+ exit-address-family
+---------
+R2#sh run | s router bgp
+router bgp 65200
+ bgp router-id 192.168.2.2
+ bgp log-neighbor-changes
+ neighbor 2001:DB8:0:12::1 remote-as 65100
+ neighbor 2001:DB8:0:23::3 remote-as 65300
+ !
+ address-family ipv6
+  network 2001:DB8::2/128
+  network 2001:DB8:0:12::/64
+  network 2001:DB8:0:23::/64
+  neighbor 2001:DB8:0:12::1 activate
+  neighbor 2001:DB8:0:23::3 activate
+ exit-address-family
+---------
+R3#sh run | s router bgp 
+router bgp 65300
+ bgp router-id 192.168.3.3
+ bgp log-neighbor-changes
+ neighbor 2001:DB8:0:23::2 remote-as 65200
+ !
+ address-family ipv6
+  network 2001:DB8::3/128
+  network 2001:DB8:0:3::/64
+  network 2001:DB8:0:23::/64
+  neighbor 2001:DB8:0:23::2 activate
+ exit-address-family
+---------
+```
+
+- IPv4 unicast routing capability is advertised by default in IOS-XE unless the neighbor is specifically shut down within the IPv4 address family or globally within the BGP process with the command `no bgp default ipv4-unicast`
+
+- Routers negotiate AFI capabilities during the initial BGP session negotiation
+
+- The command `show bgp ipv6 unicast neighbors <ip-address> [detail]` displays detailed information about whether the IPv6 capabilities were negotiated successfully 
+
+- Below are shown the attributes that should be examined for IPv6 session establishment and route advertisement
+
+```
+R1#sh bgp ipv6 uni nei 2001:db8:0:12::2 
+BGP neighbor is 2001:DB8:0:12::2,  remote AS 65200, external link
+  BGP version 4, remote router ID 192.168.2.2
+  BGP state = Established, up for 00:44:11
+  Last read 00:00:31, last write 00:00:03, hold time is 180, keepalive interval is 60 seconds
+  Neighbor sessions:
+    1 active, is not multisession capable (disabled)
+  Neighbor capabilities:
+    Route refresh: advertised and received(new)
+    Four-octets ASN Capability: advertised and received
+    Address family IPv6 Unicast: advertised and received !!!
+    Enhanced Refresh Capability: advertised and received
+    Multisession Capability: 
+    Stateful switchover support enabled: NO for session 1
+  Message statistics:
+    InQ depth is 0
+    OutQ depth is 0
+    
+                         Sent       Rcvd
+    Opens:                  1          1
+    Notifications:          0          0
+    Updates:                3          4
+    Keepalives:            50         47
+    Route Refresh:          0          1
+    Total:                 56         55
+  Do log neighbor state changes (via global configuration)
+  Default minimum time between advertisement runs is 30 seconds
+
+ For address family: IPv6 Unicast !!!
+  Session: 2001:DB8:0:12::2
+  BGP table version 8, neighbor version 8/0
+  Output queue size : 0
+  Index 1, Advertise bit 0
+  1 update-group member
+  Slow-peer detection is disabled
+  Slow-peer split-update-group dynamic is disabled
+                                 Sent       Rcvd
+  Prefix activity:               ----       ----
+    Prefixes Current:               3          5 (Consumes 540 bytes)
+    Prefixes Total:                 6          8
+    Implicit Withdraw:              3          3
+    Explicit Withdraw:              0          0
+    Used as bestpath:             n/a          4
+    Used as multipath:            n/a          0
+    Used as secondary:            n/a          0
+          
+                                   Outbound    Inbound
+  Local Policy Denied Prefixes:    --------    -------
+    Bestpath from this peer:              6        n/a
+    Total:                                6          0
+  Number of NLRIs in the update sent: max 3, min 0
+  Last detected as dynamic slow peer: never
+  Dynamic slow peer recovered: never
+  Refresh Epoch: 2
+  Last Sent Refresh Start-of-rib: 00:42:25
+  Last Sent Refresh End-of-rib: 00:42:25
+  Refresh-Out took 0 seconds
+  Last Received Refresh Start-of-rib: 00:42:26
+  Last Received Refresh End-of-rib: 00:42:26
+  Refresh-In took 0 seconds
+                                       Sent       Rcvd
+        Refresh activity:              ----       ----
+          Refresh Start-of-RIB          1          1
+          Refresh End-of-RIB            1          1
+
+  Address tracking is enabled, the RIB does have a route to 2001:DB8:0:12::2
+  Route to peer address reachability Up: 1; Down: 0
+    Last notification 00:45:53
+  Connections established 1; dropped 0
+  Last reset never
+  External BGP neighbor configured for connected checks (single-hop no-disable-connected-check)
+  Interface associated: GigabitEthernet0/1 (peering address in same link)
+  Transport(tcp) path-mtu-discovery is enabled
+  Graceful-Restart is disabled
+  SSO is disabled
+Connection state is ESTAB, I/O status: 1, unread input bytes: 0            
+Connection is ECN Disabled, Mininum incoming TTL 0, Outgoing TTL 1
+Local host: 2001:DB8:0:12::1, Local port: 35664
+Foreign host: 2001:DB8:0:12::2, Foreign port: 179
+Connection tableid (VRF): 0
+Maximum output segment queue size: 50
+
+Enqueued packets for retransmit: 0, input: 0  mis-ordered: 0 (0 bytes)
+
+Event Timers (current time is 0x3E06BB):
+Timer          Starts    Wakeups            Next
+Retrans            53          0             0x0
+TimeWait            0          0             0x0
+AckHold            53         49             0x0
+SendWnd             0          0             0x0
+KeepAlive           0          0             0x0
+GiveUp              0          0             0x0
+PmtuAger         1781       1780        0x3E0797
+DeadWait            0          0             0x0
+Linger              0          0             0x0
+ProcessQ            0          0             0x0
+
+iss: 1824522597  snduna: 1824523916  sndnxt: 1824523916
+irs: 1163126095  rcvnxt: 1163127486
+
+sndwnd:  15066  scale:      0  maxrcvwnd:  16384
+rcvwnd:  14994  scale:      0  delrcvwnd:   1390
+
+SRTT: 999 ms, RTTO: 1007 ms, RTV: 8 ms, KRTT: 0 ms
+minRTT: 0 ms, maxRTT: 1000 ms, ACK hold: 200 ms
+uptime: 2651218 ms, Sent idletime: 3155 ms, Receive idletime: 2955 ms 
+Status Flags: active open
+Option Flags: nagle, path mtu capable
+IP Precedence value : 6
+
+Datagrams (max data segment is 1440 bytes):
+Rcvd: 107 (out of order: 0), with data: 54, total data bytes: 1390
+Sent: 107 (retransmit: 0, fastretransmit: 0, partialack: 0, Second Congestion: 0), with data: 107, total data bytes: 5606
+          
+ Packets received in fast path: 0, fast processed: 0, slow path: 0
+ fast lock acquisition failures: 0, slow path: 0
+TCP Semaphore      0x111D8ADC  FREE 
+```
+
+- The command `show bgp ipv6 unicast summary` displays a status message of the sessions, including the number of prefixes that have been exchanged and the session uptime
+
+- Below is shown the IPv6 AFI neighbor status for R2
+
+- Notice that the two sessions have been up for about 45 minutes
+
+- Neighbor 2001:db8:0:12::1 is advertising three prefixes, and neighbor 2001:db8:0:23::3 is advertising three prefixes
+
+```
+R2#sh bgp ipv6 uni summ
+BGP router identifier 192.168.2.2, local AS number 65200
+BGP table version is 9, main routing table version 9
+7 network entries using 1176 bytes of memory
+9 path entries using 972 bytes of memory
+3/3 BGP path/bestpath attribute entries using 480 bytes of memory
+2 BGP AS-PATH entries using 48 bytes of memory
+0 BGP route-map cache entries using 0 bytes of memory
+0 BGP filter-list cache entries using 0 bytes of memory
+BGP using 2676 total bytes of memory
+BGP activity 9/2 prefixes, 12/3 paths, scan interval 60 secs
+
+Neighbor        V           AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd
+2001:DB8:0:12::1
+                4        65100      60      59        9    0    0 00:48:01        3
+2001:DB8:0:23::3
+                4        65300      52      56        9    0    0 00:43:49        3
+```
+
+- Below is shown the IPv6 BGP table for R1, R2 anb R3
+
+- Notice that some of the prefixes include the unspecified address as the next hop 
+
+- The unspecified address indicates that the local router is generating the prefix for the BGP table
+
+- The weight value 32768 also indicates that the prefix is locally originated by the router
+
+```
+R1#sh bgp ipv6 uni | b Net
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>   2001:DB8::1/128  ::                       0         32768 ?
+ *>   2001:DB8::2/128  2001:DB8:0:12::2
+                                                0             0 65200 i
+ *>   2001:DB8::3/128  2001:DB8:0:12::2
+                                                              0 65200 65300 i
+ *>   2001:DB8:0:1::/64
+                       ::                       0         32768 ?
+ *>   2001:DB8:0:3::/64
+                       2001:DB8:0:12::2
+                                                              0 65200 65300 i
+ *    2001:DB8:0:12::/64
+                       2001:DB8:0:12::2
+                                                0             0 65200 i
+ *>                    ::                       0         32768 ?
+ *>   2001:DB8:0:23::/64
+                       2001:DB8:0:12::2
+                                                0             0 65200 i
+------------
+R2#sh bgp ipv6 uni | b Net
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>   2001:DB8::1/128  2001:DB8:0:12::1
+                                                0             0 65100 ?
+ *>   2001:DB8::2/128  ::                       0         32768 i
+ *>   2001:DB8::3/128  2001:DB8:0:23::3
+                                                0             0 65300 i
+ *>   2001:DB8:0:1::/64
+                       2001:DB8:0:12::1
+                                                0             0 65100 ?
+ *>   2001:DB8:0:3::/64
+                       2001:DB8:0:23::3
+                                                0             0 65300 i
+ *>   2001:DB8:0:12::/64
+                       ::                       0         32768 i
+ *                     2001:DB8:0:12::1
+                                                0             0 65100 ?
+ *    2001:DB8:0:23::/64
+                       2001:DB8:0:23::3
+                                                0             0 65300 i
+ *>                    ::                       0         32768 i
+------------
+R3#sh bgp ipv6 uni | b Net
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>   2001:DB8::1/128  2001:DB8:0:23::2
+                                                              0 65200 65100 ?
+ *>   2001:DB8::2/128  2001:DB8:0:23::2
+                                                0             0 65200 i
+ *>   2001:DB8::3/128  ::                       0         32768 i
+ *>   2001:DB8:0:1::/64
+                       2001:DB8:0:23::2
+                                                              0 65200 65100 ?
+ *>   2001:DB8:0:3::/64
+                       ::                       0         32768 i
+ *>   2001:DB8:0:12::/64
+                       2001:DB8:0:23::2
+                                                0             0 65200 i
+ *>   2001:DB8:0:23::/64
+                       ::                       0         32768 i
+ *                     2001:DB8:0:23::2
+                                                0             0 65200 i
+```
+
+- You can view the BGP path attributes for an IPv6 prefix using the command `show bgp ipv6 unicast <prefix/prefix-length>`
+
+- Below we can see on R3, the examining of R1's loopback address
+
+- Some of the common attributes, such as those for AS_Path, Origin and local preference, are identical with those for IPv4 prefixes
+
+```
+R3#sh bgp ipv6 uni 2001:db8::1/128 
+BGP routing table entry for 2001:DB8::1/128, version 2
+Paths: (1 available, best #1, table default)
+Flag: 0x100
+  Not advertised to any peer
+  Refresh Epoch 2
+  65200 65100
+    2001:DB8:0:23::2 (FE80::2) from 2001:DB8:0:23::2 (192.168.2.2)
+      Origin incomplete, localpref 100, valid, external, best
+      rx pathid: 0, tx pathid: 0x0
+```
+
+- Below are shown the IPv6 BGP prefixes for R2
+
+- Notice that the next-hop address is the link-local address for the next-hop forwarding address, which is resolved through a recursive lookup
+
+```
+R2#sh ipv6 route bgp | b App
+       lA - LISP away, a - Application
+B   2001:DB8::1/128 [20/0]
+     via FE80::1, GigabitEthernet0/0
+B   2001:DB8::3/128 [20/0]
+     via FE80::3, GigabitEthernet0/1
+B   2001:DB8:0:1::/64 [20/0]
+     via FE80::1, GigabitEthernet0/0
+B   2001:DB8:0:3::/64 [20/0]
+     via FE80::3, GigabitEthernet0/1
+```
+
+#### IPv6 over IPv4
+
+- BGP can exchange routes using either IPv4 and IPv6 TCP session
+
+- In a typical deployment, IPv4 routes are exchanged using a dedicated IPv4 session, and IPv6 are exchanged with a dedicated IPv6 session
+
+- However, it is possible to share IPv6 routes over an IPv4 TCP session or IPv4 routes over an IPv6 TCP session, and is possible to share IPv4 and IPv6 using a single BGP session
+
+- Below is shown how to configure the exchange of IPv6 routes over IPv4 using the topology as follows:
+
+![bgp-ipv6-topology-cml](./bgp-ipv6-topology-cml.png)
+
+- Notice that the IPv6 neighbors must be activated, and the routes are injected into BGP under the IPv6 address family
+
+```
+router bgp 65100
+ bgp router-id 192.168.1.1
+ bgp log-neighbor-changes
+ no bgp default ipv4-unicast
+ neighbor 10.1.12.2 remote-as 65200
+ !
+ address-family ipv4
+ exit-address-family
+ !
+ address-family ipv6
+  redistribute connected
+  neighbor 10.1.12.2 activate
+ exit-address-family
+-----------
+R2(config-router-af)#do sh run | s router bgp
+router bgp 65200
+ bgp router-id 192.168.2.2
+ bgp log-neighbor-changes
+ no bgp default ipv4-unicast
+ neighbor 10.1.12.1 remote-as 65100
+ neighbor 10.1.23.3 remote-as 65300
+ !
+ address-family ipv4
+ exit-address-family
+ !
+ address-family ipv6
+  network 2001:DB8::2/128
+  network 2001:DB8:0:12::/64
+  aggregate-address 2001:DB8::/62 summary-only
+  neighbor 10.1.12.1 activate
+  neighbor 10.1.23.3 activate
+ exit-address-family
+------------
+R3(config-router-af)#do sh run | s router bgp
+router bgp 65300
+ bgp log-neighbor-changes
+ no bgp default ipv4-unicast
+ neighbor 10.1.23.2 remote-as 65200
+ !
+ address-family ipv4
+ exit-address-family
+ !
+ address-family ipv6
+  network 2001:DB8::3/128
+  network 2001:DB8:0:3::/64
+  network 2001:DB8:0:23::/64
+  neighbor 10.1.23.2 activate
+ exit-address-family
+```
+
+- Now that BGP has been configured on all three routers, the BGP sessions can be confirmed with the command `show bgp ipv6 unicast summary`
+
+- Below is shown the verification of BGP sessions and exchanging of prefixes
+
+```
+R1(config-router-af)#do sh bgp ipv6 uni summ
+BGP router identifier 192.168.1.1, local AS number 65100
+BGP table version is 4, main routing table version 4
+4 network entries using 672 bytes of memory
+5 path entries using 540 bytes of memory
+3/1 BGP path/bestpath attribute entries using 480 bytes of memory
+1 BGP AS-PATH entries using 24 bytes of memory
+0 BGP route-map cache entries using 0 bytes of memory
+0 BGP filter-list cache entries using 0 bytes of memory
+BGP using 1716 total bytes of memory
+BGP activity 7/3 prefixes, 9/4 paths, scan interval 60 secs
+
+Neighbor        V           AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd
+10.1.12.2       4        65200       9       9        4    0    0 00:03:47        2
+-----------
+R2(config-router-af)#do sh bgp ipv6 uni summ
+BGP router identifier 192.168.2.2, local AS number 65200
+BGP table version is 5, main routing table version 5
+8 network entries using 1344 bytes of memory
+9 path entries using 972 bytes of memory
+4/2 BGP path/bestpath attribute entries using 640 bytes of memory
+2 BGP AS-PATH entries using 48 bytes of memory
+0 BGP route-map cache entries using 0 bytes of memory
+0 BGP filter-list cache entries using 0 bytes of memory
+BGP using 3004 total bytes of memory
+BGP activity 16/8 prefixes, 19/10 paths, scan interval 60 secs
+
+Neighbor        V           AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd
+10.1.12.1       4        65100       9       9        5    0    0 00:04:12        3
+10.1.23.3       4        65300       9       9        5    0    0 00:04:06        3
+------------
+R3(config-router-af)#do sh bgp ipv6 uni summ
+BGP router identifier 192.168.3.3, local AS number 65300
+BGP table version is 4, main routing table version 4
+5 network entries using 840 bytes of memory
+5 path entries using 540 bytes of memory
+3/1 BGP path/bestpath attribute entries using 480 bytes of memory
+1 BGP AS-PATH entries using 24 bytes of memory
+0 BGP route-map cache entries using 0 bytes of memory
+0 BGP filter-list cache entries using 0 bytes of memory
+BGP using 1884 total bytes of memory
+BGP activity 6/1 prefixes, 9/4 paths, scan interval 60 secs
+
+Neighbor        V           AS MsgRcvd MsgSent   TblVer  InQ OutQ Up/Down  State/PfxRcd
+10.1.23.2       4        65200      10      10        4    0    0 00:04:37        2
+```
+
+- Below are shown the IPv6 BGP table for all three routers, which verifies that the routes have been successfully advertised
+
+- The IPv6 routes advertised over an IPv4 BGP session are assigned to an IPv4-mapped IPv6 address in the format (::FFFF:xx.xx.xx.xx) for the next-hop, where xx.xx.xx.xx is the IPv4 address of the BGP peering
+
+- This is not a valid formatting address, so the IPv6 route does not populate the RIB
+
+```
+R1(config-router-af)#do sh bgp ipv6 uni | b Net
+     Network          Next Hop            Metric LocPrf Weight Path
+ *    2001:DB8::/62    ::FFFF:10.1.12.2
+                                                0             0 65200 i
+ *>   2001:DB8::1/128  ::                       0         32768 ?
+ *>   2001:DB8:0:1::/64
+                       ::                       0         32768 ?
+ *    2001:DB8:0:12::/64
+                       ::FFFF:10.1.12.2
+                                                0             0 65200 i
+ *>                    ::                       0         32768 ?
+-------------
+R2(config-router-af)#do sh bgp ipv6 uni | b Net
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>   2001:DB8::/62    ::                                 32768 i
+ *    2001:DB8::1/128  ::FFFF:10.1.12.1
+                                                0             0 65100 ?
+ s>   2001:DB8::2/128  ::                       0         32768 i
+ *    2001:DB8::3/128  ::FFFF:10.1.23.3
+                                                0             0 65300 i
+ *    2001:DB8:0:1::/64
+                       ::FFFF:10.1.12.1
+                                                0             0 65100 ?
+ *    2001:DB8:0:3::/64
+                       ::FFFF:10.1.23.3
+                                                0             0 65300 i
+ *>   2001:DB8:0:12::/64
+                       ::                       0         32768 i
+ *                     ::FFFF:10.1.12.1
+                                                0             0 65100 ?
+ *    2001:DB8:0:23::/64
+                       ::FFFF:10.1.23.3
+                                                0             0 65300 i
+---------------
+R3(config-router-af)#do sh bgp ipv6 uni | b Net
+     Network          Next Hop            Metric LocPrf Weight Path
+ *    2001:DB8::/62    ::FFFF:10.1.23.2
+                                                0             0 65200 i
+ *>   2001:DB8::3/128  ::                       0         32768 i
+ *>   2001:DB8:0:3::/64
+                       ::                       0         32768 i
+ *    2001:DB8:0:12::/64
+                       ::FFFF:10.1.23.2
+                                                0             0 65200 i
+ *>   2001:DB8:0:23::/64
+                       ::                       0         32768 i
+```
+
+- Below is a quick connectivity test between R1 and R3. The output confirms that the connectivity cannot be maintained
+
+```
+R1(config-router-af)#do ping 2001:db8:0:3::3
+Type escape sequence to abort.
+Sending 5, 100-byte ICMP Echos to 2001:DB8:0:3::3, timeout is 2 seconds:
+
+% No valid route for destination
+Success rate is 0 percent (0/1)
+```
+
+```
+R1(config-router-af)#do traceroute 2001:db8:0:3::3
+Type escape sequence to abort.
+Tracing the route to 2001:DB8:0:3::3
+
+  1  *  *  * 
+  2  *  *  * 
+  3  *  *  * 
+  4  *  *  * 
+  5  *  *  * 
+```
+
+- To correct the problem, the BGP route map needs to manually set the IPv6 next hop
+
+- Below is shown the route map and BGP configuration for R1, R2 and R3
+
+```
+R1:
+conf t
+ route-map R1-R2-nexthop permit 10
+  set ipv6 next-hop 2001:DB8:0:12::1
+ router bgp 65100
+  address-family ipv6
+   neighbor 10.1.12.2 route-map R1-R2-nexthop out
+ do clear ip bgp * soft
+--------------
+R2:
+conf t
+ route-map R2-R3-nexthop permit 10
+  set ipv6 next-hop 2001:DB8:0:23::2
+ route-map R1-R2-nexthop permit 10
+  set ipv6 next-hop 2001:DB8:0:12::2
+ router bgp 65200
+  address-family ipv6
+   neighbor 10.1.12.1 route-map R1-R2-nexthop out
+   neighbor 10.1.23.3 route-map R2-R3-nexthop out
+ do clear ip bgp * soft
+--------------
+R3:
+conf t
+ route-map R2-R3-nexthop permit 10
+  set ipv6 next-hop 2001:DB8:0:23::3
+ router bgp 65300
+  address-family ipv6
+   neighbor 10.1.23.2 route-map R2-R3-nexthop out
+ do clear ip bgp * soft
+```
+
+- Below are shown the BGP tables of the routers after the next hops have been manually set
+
+- The next hop IP address is valid, and the route can now be installed into the RIB
+
+```
+R1(config-router-af)#do sh bgp ipv6 uni | b Net
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>   2001:DB8::/62    2001:DB8:0:12::2
+                                                0             0 65200 i
+ *>   2001:DB8::1/128  ::                       0         32768 ?
+ *>   2001:DB8:0:1::/64
+                       ::                       0         32768 ?
+ *    2001:DB8:0:12::/64
+                       2001:DB8:0:12::2
+                                                0             0 65200 i
+ *>                    ::                       0         32768 ?
+ *>   2001:DB8:0:23::/64
+                       2001:DB8:0:12::2
+                                                              0 65200 65300 i
+--------------
+R2(config-router-af)#do sh bgp ipv6 uni | b Net
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>   2001:DB8::/62    ::                                 32768 i
+ s>   2001:DB8::1/128  2001:DB8:0:12::1
+                                                0             0 65100 ?
+ s>   2001:DB8::2/128  ::                       0         32768 i
+ s>   2001:DB8::3/128  2001:DB8:0:23::3
+                                                0             0 65300 i
+ s>   2001:DB8:0:1::/64
+                       2001:DB8:0:12::1
+                                                0             0 65100 ?
+ s>   2001:DB8:0:3::/64
+                       2001:DB8:0:23::3
+                                                0             0 65300 i
+ *>   2001:DB8:0:12::/64
+                       ::                       0         32768 i
+ *                     2001:DB8:0:12::1
+                                                0             0 65100 ?
+ r>   2001:DB8:0:23::/64
+                       2001:DB8:0:23::3
+                                                0             0 65300 i
+----------------
+R3#sh bgp ipv6 uni | b Net
+     Network          Next Hop            Metric LocPrf Weight Path
+ *>   2001:DB8::/62    2001:DB8:0:23::2
+                                                0             0 65200 i
+ *>   2001:DB8::3/128  ::                       0         32768 i
+ *>   2001:DB8:0:3::/64
+                       ::                       0         32768 i
+ *>   2001:DB8:0:12::/64
+                       2001:DB8:0:23::2
+                                                0             0 65200 i
+ *>   2001:DB8:0:23::/64
+                       ::                       0         32768 i
+```
+
+```
+R1(config-router-af)#do sh ipv6 route bgp | b App
+       lA - LISP away, a - Application
+B   2001:DB8::/62 [20/0]
+     via FE80::2, GigabitEthernet0/1
+B   2001:DB8:0:23::/64 [20/0]
+     via FE80::2, GigabitEthernet0/1
+-------------
+R2(config-router-af)#do sh ipv6 ro bgp | b App
+       lA - LISP away, a - Application
+B   2001:DB8::/62 [200/0]
+     via Null0, directly connected
+B   2001:DB8::1/128 [20/0]
+     via FE80::1, GigabitEthernet0/0
+B   2001:DB8::3/128 [20/0]
+     via FE80::3, GigabitEthernet0/1
+B   2001:DB8:0:1::/64 [20/0]
+     via FE80::1, GigabitEthernet0/0
+B   2001:DB8:0:3::/64 [20/0]
+     via FE80::3, GigabitEthernet0/1
+--------------
+R3#sh ipv6 route bgp | b App
+       lA - LISP away, a - Application
+B   2001:DB8::/62 [20/0]
+     via FE80::2, GigabitEthernet0/0
+B   2001:DB8:0:12::/64 [20/0]
+     via FE80::2, GigabitEthernet0/0
+```
