@@ -2705,3 +2705,61 @@ B   2001:DB8::/62 [20/0]
 B   2001:DB8:0:12::/64 [20/0]
      via FE80::2, GigabitEthernet0/0
 ```
+
+- Final configs:
+
+```
+R1#sh run | s router bgp
+router bgp 65100
+ bgp router-id 192.168.1.1
+ bgp log-neighbor-changes
+ no bgp default ipv4-unicast
+ neighbor 10.1.12.2 remote-as 65200
+ !
+ address-family ipv4
+ exit-address-family
+ !
+ address-family ipv6
+  redistribute connected
+  neighbor 10.1.12.2 activate
+  neighbor 10.1.12.2 route-map R1-R2-nexthop out
+ exit-address-family
+-----------
+R2#sh run | s router bgp
+router bgp 65200
+ bgp router-id 192.168.2.2
+ bgp log-neighbor-changes
+ no bgp default ipv4-unicast
+ neighbor 10.1.12.1 remote-as 65100
+ neighbor 10.1.23.3 remote-as 65300
+ !
+ address-family ipv4
+ exit-address-family
+ !
+ address-family ipv6
+  network 2001:DB8::2/128
+  network 2001:DB8:0:12::/64
+  aggregate-address 2001:DB8::/62 summary-only
+  neighbor 10.1.12.1 activate
+  neighbor 10.1.12.1 route-map R1-R2-nexthop out
+  neighbor 10.1.23.3 activate
+  neighbor 10.1.23.3 route-map R2-R3-nexthop out
+ exit-address-family
+--------------
+R3#sh run | s router bgp
+router bgp 65300
+ bgp log-neighbor-changes
+ no bgp default ipv4-unicast
+ neighbor 10.1.23.2 remote-as 65200
+ !
+ address-family ipv4
+ exit-address-family
+ !
+ address-family ipv6
+  network 2001:DB8::3/128
+  network 2001:DB8:0:3::/64
+  network 2001:DB8:0:23::/64
+  neighbor 10.1.23.2 activate
+  neighbor 10.1.23.2 route-map R2-R3-nexthop out
+ exit-address-family
+```
